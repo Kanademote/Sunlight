@@ -1,0 +1,21 @@
+syntax = "proto3";
+package hbb;
+
+// Wire-compatible subset of RustDesk libs/base/protos/message.proto
+// used solely for E2E ephemeral key exchange over any transport.
+message PublicKey {
+  bytes asymmetric_value = 1;
+  bytes symmetric_value = 2;
+  uint32 kx_version = 3;
+}
+
+message SignedId {
+  bytes id = 1;
+}
+
+message PeerHandshakeMessage {
+  oneof union {
+    SignedId signed_id = 3;
+    PublicKey public_key = 4;
+  }
+}

@@ -1,0 +1,91 @@
+pragma ComponentBehavior: Bound
+import QtQuick 2.9
+import QtQuick.Controls
+import QtQuick.Layouts 1.3
+import "."
+import "../theme"
+import SunlightHostManager 1.0
+
+Column {
+    id: hostSettingsPage
+
+    width: parent ? parent.width : 0
+    spacing: Theme.spaceLg
+
+    SettingsCard {
+        searchCategory: "sunlight_host"
+        title: qsTr("Built-in Sunshine Host Engine")
+        subtitle: qsTr("Configure how Sunlight launches and manages the bundled Sunshine game streaming host.")
+
+        ToggleRow {
+            title: qsTr("Auto-start Sunshine Host with Sunlight")
+            searchKeywords: "auto start sunshine host engine"
+            description: qsTr("Automatically start the local host engine when Sunlight launches.")
+            checked: SunlightHostManager.autoStartHost
+            onToggled: function(val) { SunlightHostManager.autoStartHost = val }
+        }
+
+        SettingsRow {
+            title: qsTr("Sunshine Executable Path")
+            searchKeywords: "sunshine binary executable path"
+            description: qsTr("Leave empty to auto-detect bundled host/sunshine. Current: %1")
+                         .arg(SunlightHostManager.hostInstalled ? SunlightHostManager.hostBinaryPath : qsTr("Not found"))
+
+            RowLayout {
+                spacing: Theme.spaceSm
+
+                HardTextField {
+                    id: binPathField
+                    text: SunlightHostManager.hostBinaryPath
+                    placeholderText: qsTr("Auto-detect host/sunshine.exe")
+                    Layout.preferredWidth: 260
+                }
+
+                HardButton {
+                    text: qsTr("Apply")
+                    onClicked: SunlightHostManager.hostBinaryPath = binPathField.text
+                }
+            }
+        }
+
+        SettingsRow {
+            title: qsTr("Host Base Port")
+            searchKeywords: "sunshine base port 47989"
+            description: qsTr("Default 47989 (HTTPS 47984, Web UI %1, RTSP 48010, UDP 47998-48000).")
+                         .arg(SunlightHostManager.hostBasePort + 1)
+
+            RowLayout {
+                spacing: Theme.spaceSm
+
+                HardTextField {
+                    id: basePortField
+                    text: String(SunlightHostManager.hostBasePort)
+                    Layout.preferredWidth: 100
+                }
+
+                HardButton {
+                    text: qsTr("Save")
+                    onClicked: {
+                        var p = parseInt(basePortField.text)
+                        if (!isNaN(p)) {
+                            SunlightHostManager.hostBasePort = p
+                        }
+                    }
+                }
+            }
+        }
+
+        SettingsRow {
+            title: qsTr("Sunshine Web Configuration")
+            searchKeywords: "sunshine web ui configuration"
+            description: qsTr("Open the full Sunshine Web UI (%1) in your default browser for advanced encoder and application settings.")
+                         .arg(SunlightHostManager.webUiUrl)
+
+            HardButton {
+                enabled: SunlightHostManager.hostRunning
+                text: qsTr("Open Web UI")
+                onClicked: SunlightHostManager.openWebUi()
+            }
+        }
+    }
+}

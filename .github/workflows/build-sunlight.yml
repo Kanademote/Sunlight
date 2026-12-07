@@ -1,0 +1,323 @@
+name: Build Sunlight (Unified Host + Client + P2P/Relay)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sunlight-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  rust-net:
+    name: Rust Net & Server (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-latest]
+
+    steps:
+      - name: Checkout Sunlight (no heavy submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust build & dependency cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "net -> target"
+          cache-on-failure: true
+          save-if: true
+
+      - name: Run Rust workspace unit & E2E integration tests
+        run: cargo test --manifest-path net/Cargo.toml --workspace -- --nocapture
+
+      - name: Build Rust release artifacts
+        run: cargo build --manifest-path net/Cargo.toml --workspace --release
+
+      - name: Stage Windows Rust artifacts
+        if: matrix.os == 'windows-2022'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/net-win-x64 | Out-Null
+          Copy-Item net/target/release/sunlight_net_ffi.dll dist/net-win-x64/
+          Copy-Item net/target/release/sunlight_net_ffi.dll.lib dist/net-win-x64/
+          Copy-Item net/crates/sunlight-net-ffi/include/sunlight_net.h dist/net-win-x64/
+          Copy-Item net/target/release/sunlight-server.exe dist/net-win-x64/
+          Copy-Item net/target/release/sunlight-net-cli.exe dist/net-win-x64/
+
+      - name: Upload Windows Rust artifacts
+        if: matrix.os == 'windows-2022'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sunlight-net-win-x64
+          path: dist/net-win-x64/
+          if-no-files-found: error
+
+  sunshine-host-win:
+    name: Sunshine Host Engine (Windows x64)
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - name: Checkout Sunlight (no submodules yet)
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Resolve host/sunshine submodule SHA
+        id: sunshine_sha
+        shell: pwsh
+        run: |
+          $line = (git ls-tree HEAD host/sunshine) -split '\s+'
+          $sha = $line[2]
+          Write-Host "host/sunshine SHA: $sha"
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+
+      - name: Tier-1 Cache (Full compiled Sunshine host output)
+        id: sunshine_bin_cache
+        uses: actions/cache@v4
+        with:
+          path: sunshine-host-dist
+          key: sunshine-host-bin-win-x64-${{ steps.sunshine_sha.outputs.sha }}-v1
+
+      - name: Checkout host/sunshine submodule (cache miss only)
+        if: steps.sunshine_bin_cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: git submodule update --init --recursive --depth 1 host/sunshine
+
+      - name: Tier-2 Cache & Setup MSYS2 UCRT64
+        if: steps.sunshine_bin_cache.outputs.cache-hit != 'true'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: ucrt64
+          update: true
+          cache: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-ccache
+            mingw-w64-ucrt-x86_64-cppwinrt
+            mingw-w64-ucrt-x86_64-curl-winssl
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-miniupnpc
+            mingw-w64-ucrt-x86_64-nlohmann-json
+            mingw-w64-ucrt-x86_64-onevpl
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-MinHook
+
+      - name: Tier-3a Cache & Setup NodeJS (for Sunshine Web UI)
+        if: steps.sunshine_bin_cache.outputs.cache-hit != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+          cache: 'npm'
+          cache-dependency-path: host/sunshine/package-lock.json
+
+      - name: Export NodeJS path for MSYS2
+        if: steps.sunshine_bin_cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $NODEJS_PATH = Split-Path -Path (Get-Command node).Source -Parent
+          "NODEJS_PATH=$NODEJS_PATH" >> $env:GITHUB_ENV
+
+      - name: Tier-3b Cache Sunshine CPM packages
+        if: steps.sunshine_bin_cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: host/sunshine/.cpm-cache
+          key: sunshine-cpm-${{ hashFiles('host/sunshine/package-lock.cmake') }}-v1
+
+      - name: Tier-4 C++ ccache for Sunshine
+        if: steps.sunshine_bin_cache.outputs.cache-hit != 'true'
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: sunshine-ucrt64-x64
+          max-size: 1G
+
+      - name: Build Sunshine Host Engine (headless, cached)
+        if: steps.sunshine_bin_cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          NODEJS_UNIX=$(cygpath "$NODEJS_PATH")
+          export PATH="$PATH:$NODEJS_UNIX"
+          CCACHE_DIR=$(cygpath "$RUNNER_TEMP/ccache")
+          export CCACHE_DIR
+          cmake \
+            -S host/sunshine \
+            -B host/sunshine/build \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_DOCS=OFF \
+            -DBUILD_TESTS=OFF \
+            -DBUILD_WERROR=OFF \
+            -DSUNSHINE_ENABLE_TRAY=OFF \
+            -DSUNSHINE_ASSETS_DIR=assets \
+            -DCPM_SOURCE_CACHE="$(pwd)/host/sunshine/.cpm-cache" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DSUNSHINE_PUBLISHER_NAME="Sunlight Project" \
+            -DSUNSHINE_PUBLISHER_WEBSITE="https://github.com/Kanademote/Sunlight" \
+            -DSUNSHINE_PUBLISHER_ISSUE_URL="https://github.com/Kanademote/Sunlight/issues"
+          ninja -C host/sunshine/build
+          ccache --show-stats || true
+
+          rm -rf sunshine-host-dist
+          mkdir -p sunshine-host-dist/tools
+          cp host/sunshine/build/sunshine.exe sunshine-host-dist/
+          cp host/sunshine/build/tools/*.exe sunshine-host-dist/tools/ || true
+          cp -r host/sunshine/build/assets sunshine-host-dist/assets
+          cp /ucrt64/bin/zlib1.dll sunshine-host-dist/ || true
+          cp /ucrt64/bin/minhook-detours*.dll sunshine-host-dist/ || true
+
+      - name: Upload Sunshine Host Engine artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sunshine-host-win-x64
+          path: sunshine-host-dist/
+          if-no-files-found: error
+
+  sunlight-client-win:
+    name: Sunlight Unified Client (Windows x64)
+    runs-on: windows-2022
+    needs: [rust-net, sunshine-host-win]
+
+    steps:
+      - name: Checkout Sunlight + Windows client submodules only
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Selective shallow checkout of client submodules
+        shell: pwsh
+        run: |
+          git submodule update --init --recursive --depth 1 `
+            client/moonlight-common-c/moonlight-common-c `
+            client/qmdnsengine/qmdnsengine `
+            client/app/SDL_GameControllerDB `
+            client/third-party/AMF
+
+      - name: Download Rust Net & Sunshine Host artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: ci-artifacts
+
+      - name: Place Rust Net FFI libraries for linking
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path net/target/release | Out-Null
+          Copy-Item ci-artifacts/sunlight-net-win-x64/sunlight_net_ffi.dll net/target/release/
+          Copy-Item ci-artifacts/sunlight-net-win-x64/sunlight_net_ffi.dll.lib net/target/release/
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Apply Sunlight moonlight-common-c UDP tunnel port patch
+        run: python scripts/patch-moonlight-common-c.py
+
+      - name: Cache Moonlight prebuilt Windows dependencies (skip PyroWave)
+        id: ml_deps_cache
+        uses: actions/cache@v4
+        with:
+          path: client/libs/windows
+          key: moonlight-deps-win-x64-${{ hashFiles('client/setup-deps.ps1') }}-nopyro-v1
+
+      - name: Fetch Moonlight prebuilt Windows dependencies (cache miss only)
+        if: steps.ml_deps_cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File ./client/setup-deps.ps1 -Architecture x64 -SkipPyrowave
+
+      - name: Install & Cache Qt 6.9.3 (MSVC 2022 x64)
+        uses: jdpurcell/install-qt-action@v5
+        with:
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          version: '6.9.3'
+          modules: 'qtmultimedia qtimageformats'
+          use-naqt: true
+          cache: true
+
+      - name: Install jom for parallel MSVC builds
+        shell: pwsh
+        run: choco install jom -y --no-progress
+
+      - name: Setup sccache for MSVC C++17 compilation
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Configure & Compile Sunlight.exe (with sccache + jom)
+        env:
+          SCCACHE_GHA_ENABLED: "true"
+          ACTIONS_CACHE_URL: ${{ env.ACTIONS_CACHE_URL }}
+          ACTIONS_RUNTIME_TOKEN: ${{ env.ACTIONS_RUNTIME_TOKEN }}
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          set "PATH=%QT_ROOT_DIR%\bin;%PATH%"
+          mkdir client\build-win-x64-release
+          pushd client\build-win-x64-release
+          qmake.exe CONFIG+=release CONFIG+=disable-pyrowave CONFIG+=sccache ..\Sunlight.pro
+          if errorlevel 1 exit /b 1
+          jom.exe release
+          if errorlevel 1 exit /b 1
+          popd
+          sccache --show-stats
+
+      - name: Stage unified Sunlight-Windows-x64 bundle & run smoke tests
+        shell: pwsh
+        run: |
+          $dist = "dist/Sunlight-Windows-x64"
+          New-Item -ItemType Directory -Force -Path $dist, "$dist/host" | Out-Null
+
+          Copy-Item client/build-win-x64-release/app/release/Sunlight.exe $dist/
+          Copy-Item client/build-win-x64-release/AntiHooking/release/AntiHooking.dll $dist/
+          Copy-Item client/build-win-x64-release/clipboard-helper/release/moonlight-clipboard-helper.exe $dist/
+          Copy-Item client/app/SDL_GameControllerDB/gamecontrollerdb.txt $dist/
+          Copy-Item client/libs/windows/lib/x64/*.dll $dist/
+
+          Copy-Item ci-artifacts/sunlight-net-win-x64/sunlight_net_ffi.dll $dist/
+          Copy-Item ci-artifacts/sunlight-net-win-x64/sunlight-server.exe $dist/
+          Copy-Item ci-artifacts/sunlight-net-win-x64/sunlight-net-cli.exe $dist/
+          Copy-Item -Recurse -Force ci-artifacts/sunshine-host-win-x64/* "$dist/host/"
+
+          $windeployqt = Join-Path $env:QT_ROOT_DIR "bin/windeployqt.exe"
+          & $windeployqt --qmldir client/app/gui --no-translations --release "$dist/Sunlight.exe"
+          if ($LASTEXITCODE -ne 0) { throw "windeployqt failed" }
+
+          Write-Host "=== SMOKE TESTS ==="
+          & "$dist/Sunlight.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw "Sunlight.exe --help failed ($LASTEXITCODE)" }
+
+          & "$dist/sunlight-server.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw "sunlight-server.exe --help failed ($LASTEXITCODE)" }
+
+          & "$dist/sunlight-net-cli.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw "sunlight-net-cli.exe --help failed ($LASTEXITCODE)" }
+
+          & "$dist/host/sunshine.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "host/sunshine.exe --version failed ($LASTEXITCODE)" }
+
+      - name: Upload unified Sunlight-Windows-x64 bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sunlight-Windows-x64
+          path: dist/Sunlight-Windows-x64/
+          if-no-files-found: error

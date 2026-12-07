@@ -1,0 +1,201 @@
+﻿# Upstream contributors
+
+Upstream: https://github.com/qiin2333/moonlight-qt
+
+This project starts from a source snapshot. The upstream commit history is not included. The list below credits GitHub accounts returned by the upstream contributors API. It does not replace existing copyright and license notices.
+
+- [@16patsle](https://github.com/16patsle)
+- [@1923265514](https://github.com/1923265514)
+- [@2b3d4f](https://github.com/2b3d4f)
+- [@5idereal](https://github.com/5idereal)
+- [@ABeltramo](https://github.com/ABeltramo)
+- [@abusse](https://github.com/abusse)
+- [@ActuallyTaylor](https://github.com/ActuallyTaylor)
+- [@AdamLantos](https://github.com/AdamLantos)
+- [@aga20](https://github.com/aga20)
+- [@ahmadgovan](https://github.com/ahmadgovan)
+- [@Ainierheokami](https://github.com/Ainierheokami)
+- [@aldobarr](https://github.com/aldobarr)
+- [@andygrundman](https://github.com/andygrundman)
+- [@angus6b23](https://github.com/angus6b23)
+- [@annk15](https://github.com/annk15)
+- [@armin-25689](https://github.com/armin-25689)
+- [@arturszulc](https://github.com/arturszulc)
+- [@AsafMah](https://github.com/AsafMah)
+- [@Atalanttore](https://github.com/Atalanttore)
+- [@AyteeDE](https://github.com/AyteeDE)
+- [@Azkali](https://github.com/Azkali)
+- [@BenjaBF](https://github.com/BenjaBF)
+- [@BHD1673](https://github.com/BHD1673)
+- [@bittin](https://github.com/bittin)
+- [@bkpiaskun](https://github.com/bkpiaskun)
+- [@boogieeeee](https://github.com/boogieeeee)
+- [@boylin0](https://github.com/boylin0)
+- [@brad0](https://github.com/brad0)
+- [@carlchina](https://github.com/carlchina)
+- [@cathyjf](https://github.com/cathyjf)
+- [@Caviaknabbels](https://github.com/Caviaknabbels)
+- [@celeresx](https://github.com/celeresx)
+- [@cgutman](https://github.com/cgutman)
+- [@chenx-dust](https://github.com/chenx-dust)
+- [@chewi](https://github.com/chewi)
+- [@comradekingu](https://github.com/comradekingu)
+- [@comsyspro](https://github.com/comsyspro)
+- [@cryzeck](https://github.com/cryzeck)
+- [@Damglador](https://github.com/Damglador)
+- [@danieldunderfelt](https://github.com/danieldunderfelt)
+- [@dankxylese](https://github.com/dankxylese)
+- [@dependabot[bot]](https://github.com/dependabot[bot])
+- [@detiam](https://github.com/detiam)
+- [@DjebbZ](https://github.com/DjebbZ)
+- [@doasmike](https://github.com/doasmike)
+- [@DocKuro](https://github.com/DocKuro)
+- [@dylanfrankcom](https://github.com/dylanfrankcom)
+- [@eval-exec](https://github.com/eval-exec)
+- [@faiqchilmi](https://github.com/faiqchilmi)
+- [@flipflop97](https://github.com/flipflop97)
+- [@floraaubry](https://github.com/floraaubry)
+- [@FrogTheFrog](https://github.com/FrogTheFrog)
+- [@Furigold](https://github.com/Furigold)
+- [@GeraltOfTrivia](https://github.com/GeraltOfTrivia)
+- [@GOGOsu](https://github.com/GOGOsu)
+- [@grtw2116](https://github.com/grtw2116)
+- [@happyharryh](https://github.com/happyharryh)
+- [@hdkiller](https://github.com/hdkiller)
+- [@hebgeennaam1](https://github.com/hebgeennaam1)
+- [@hectorssr](https://github.com/hectorssr)
+- [@hgaiser](https://github.com/hgaiser)
+- [@Howard20181](https://github.com/Howard20181)
+- [@HubGon](https://github.com/HubGon)
+- [@IDanielSaburi](https://github.com/IDanielSaburi)
+- [@ikumi90s](https://github.com/ikumi90s)
+- [@jason19uw2](https://github.com/jason19uw2)
+- [@jcj83429](https://github.com/jcj83429)
+- [@Jhouny](https://github.com/Jhouny)
+- [@jmt-gh](https://github.com/jmt-gh)
+- [@jorys-paulin](https://github.com/jorys-paulin)
+- [@jpoje](https://github.com/jpoje)
+- [@Kaitul](https://github.com/Kaitul)
+- [@Karnosio](https://github.com/Karnosio)
+- [@kiictus](https://github.com/kiictus)
+- [@King030](https://github.com/King030)
+- [@Kofa1](https://github.com/Kofa1)
+- [@konst2](https://github.com/konst2)
+- [@korverdev](https://github.com/korverdev)
+- [@Krit789](https://github.com/Krit789)
+- [@kynoptic](https://github.com/kynoptic)
+- [@ld892012](https://github.com/ld892012)
+- [@LedyBacer](https://github.com/LedyBacer)
+- [@linckosz](https://github.com/linckosz)
+- [@LiuAnnan](https://github.com/LiuAnnan)
+- [@luanweslley77](https://github.com/luanweslley77)
+- [@luisotavio-dev](https://github.com/luisotavio-dev)
+- [@LXK-98](https://github.com/LXK-98)
+- [@LXY1226](https://github.com/LXY1226)
+- [@lyubomirv](https://github.com/lyubomirv)
+- [@maicol07](https://github.com/maicol07)
+- [@Marocco2](https://github.com/Marocco2)
+- [@MarongHappy](https://github.com/MarongHappy)
+- [@matoi974](https://github.com/matoi974)
+- [@MatrixDJ96](https://github.com/MatrixDJ96)
+- [@MattTannahill](https://github.com/MattTannahill)
+- [@maxiberta](https://github.com/maxiberta)
+- [@mbledkowski](https://github.com/mbledkowski)
+- [@mira-x](https://github.com/mira-x)
+- [@MohammadTahghighi](https://github.com/MohammadTahghighi)
+- [@mosstuff](https://github.com/mosstuff)
+- [@NanamiMio](https://github.com/NanamiMio)
+- [@nhhc-lxr](https://github.com/nhhc-lxr)
+- [@Nicolas-93](https://github.com/Nicolas-93)
+- [@ns6089](https://github.com/ns6089)
+- [@NXHM](https://github.com/NXHM)
+- [@oersen](https://github.com/oersen)
+- [@onix](https://github.com/onix)
+- [@ottes](https://github.com/ottes)
+- [@plasmus777](https://github.com/plasmus777)
+- [@qiin2333](https://github.com/qiin2333)
+- [@raidancampbell](https://github.com/raidancampbell)
+- [@razzeee](https://github.com/razzeee)
+- [@ree9622](https://github.com/ree9622)
+- [@ReenigneArcher](https://github.com/ReenigneArcher)
+- [@reloxx13](https://github.com/reloxx13)
+- [@RikudouSage](https://github.com/RikudouSage)
+- [@rinsuki](https://github.com/rinsuki)
+- [@rombie18](https://github.com/rombie18)
+- [@RomkaZVO](https://github.com/RomkaZVO)
+- [@Rouvr](https://github.com/Rouvr)
+- [@sabriunal](https://github.com/sabriunal)
+- [@SantosSi](https://github.com/SantosSi)
+- [@Seas0](https://github.com/Seas0)
+- [@SerdarSaglam](https://github.com/SerdarSaglam)
+- [@Shadow-Lemon](https://github.com/Shadow-Lemon)
+- [@ShadowLemoon](https://github.com/ShadowLemoon)
+- [@shakedex](https://github.com/shakedex)
+- [@shokakucarrier](https://github.com/shokakucarrier)
+- [@sirius128](https://github.com/sirius128)
+- [@snipem](https://github.com/snipem)
+- [@solitudechn](https://github.com/solitudechn)
+- [@SviatUKM](https://github.com/SviatUKM)
+- [@swz-git](https://github.com/swz-git)
+- [@sygi](https://github.com/sygi)
+- [@Tak-attack](https://github.com/Tak-attack)
+- [@TamilNeram](https://github.com/TamilNeram)
+- [@therealmate](https://github.com/therealmate)
+- [@thijsi123](https://github.com/thijsi123)
+- [@TotalCaesar659](https://github.com/TotalCaesar659)
+- [@u-chr](https://github.com/u-chr)
+- [@unbiaseduser-github](https://github.com/unbiaseduser-github)
+- [@urwqmoe](https://github.com/urwqmoe)
+- [@VanKTech](https://github.com/VanKTech)
+- [@veldenb](https://github.com/veldenb)
+- [@vhd](https://github.com/vhd)
+- [@Virenbar](https://github.com/Virenbar)
+- [@watchha](https://github.com/watchha)
+- [@weblate](https://github.com/weblate)
+- [@Wh1t3st4r](https://github.com/Wh1t3st4r)
+- [@whoismept](https://github.com/whoismept)
+- [@WLongSAMA](https://github.com/WLongSAMA)
+- [@WoweePaw](https://github.com/WoweePaw)
+- [@xdbob](https://github.com/xdbob)
+- [@yeager](https://github.com/yeager)
+- [@Yundi339](https://github.com/Yundi339)
+- [@yuukisaber](https://github.com/yuukisaber)
+- [@zaqbez39me](https://github.com/zaqbez39me)
+- [@ZerOri](https://github.com/ZerOri)
+
+## Contributors without a linked GitHub account
+
+Names as returned by the upstream API; email addresses omitted.
+
+- 6690
+- arrhteeime
+- Aurora Robb Kristiansen
+- Bat谋kan 脰kten
+- Brandon Goldberg
+- Caio Gabriel
+- Dan
+- Dark Space
+- Dominik Chr谩steck媒
+- Empotik
+- Eric
+- Ferrer
+- Gerard Joling
+- grgergo
+- Janne Hakonen
+- Marcos Del Sol Vives
+- Michelle Bergeron
+- MINICOM\mrb11
+- MoreOrLessSoftware
+- Nikita Epifanov
+- phlostically
+- qiin
+- sanhoe
+- Simon Nilsson
+- Suzuran
+- Translator-3000
+- WALKTHROUGH RAYMAND LEGENDS
+- wkopiaspupn
+- Yutaro Urata
+- Zan 1456
+- 喈む喈苦喁嵿喁囙喈瘝
+- 袗褉褌褢屑 袞褍褉懈薪
