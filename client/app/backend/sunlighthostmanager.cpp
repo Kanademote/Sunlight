@@ -406,6 +406,9 @@ bool SunlightHostManager::ensureManagedConfigAndCreds(const QString& binPath)
     const QString hostDir = dataDirPath();
     const QString confPath = configFilePath();
     const QString statePath = QDir(hostDir).filePath(QStringLiteral("sunshine_state.json"));
+    const QString credsPath = QDir(hostDir).filePath(QStringLiteral("sunshine_credentials.json"));
+    const QString certPath = QDir(hostDir).filePath(QStringLiteral("cacert.pem"));
+    const QString pkeyPath = QDir(hostDir).filePath(QStringLiteral("cakey.pem"));
     const QString logPath = QDir(hostDir).filePath(QStringLiteral("sunshine.log"));
 
     const QMap<QString, QString> managedValues = {
@@ -413,7 +416,9 @@ bool SunlightHostManager::ensureManagedConfigAndCreds(const QString& binPath)
         { QStringLiteral("port"), QString::number(m_BasePort) },
         { QStringLiteral("origin_web_ui_allowed"), QStringLiteral("pc") },
         { QStringLiteral("file_state"), QDir::toNativeSeparators(statePath) },
-        { QStringLiteral("credentials_file"), QDir::toNativeSeparators(statePath) },
+        { QStringLiteral("credentials_file"), QDir::toNativeSeparators(credsPath) },
+        { QStringLiteral("cert"), QDir::toNativeSeparators(certPath) },
+        { QStringLiteral("pkey"), QDir::toNativeSeparators(pkeyPath) },
         { QStringLiteral("log_path"), QDir::toNativeSeparators(logPath) },
     };
 
@@ -479,7 +484,7 @@ bool SunlightHostManager::ensureManagedConfigAndCreds(const QString& binPath)
     file.close();
 
     const QString pass = ensureApiPassword();
-    if (!m_CredsProvisioned || !QFileInfo::exists(statePath)) {
+    if (!m_CredsProvisioned || !QFileInfo::exists(credsPath)) {
         QProcess credsProc;
         credsProc.setWorkingDirectory(QFileInfo(binPath).absolutePath());
         credsProc.start(binPath, { confPath, QStringLiteral("--creds"), m_ApiUser, pass });

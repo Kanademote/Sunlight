@@ -1146,7 +1146,6 @@ private:
         newComputer->sunlightTunnel = ep;
         newComputer->activeAddress = tunnelAddr;
         newComputer->activeHttpsPort = ep.httpsPort;
-        newComputer->manualAddress = tunnelAddr;
 
         http.setTrueUid(!newComputer->isNvidiaServerSoftware);
         http.setHostUuid(newComputer->uuid);

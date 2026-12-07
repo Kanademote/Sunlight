@@ -331,9 +331,20 @@ jobs:
           & $windeployqt --dir $dist --release --qmldir client/app/gui --no-translations --no-opengl-sw --no-compiler-runtime --no-sql --no-system-d3d-compiler --no-system-dxc-compiler --skip-plugin-types qmltooling,generic --no-ffmpeg --force-openssl --no-quickcontrols2imagine --no-quickcontrols2universal --no-quickcontrols2imaginestyleimpl --no-quickcontrols2universalstyleimpl --no-quickcontrols2windowsstyleimpl "$dist/Sunlight.exe"
           if ($LASTEXITCODE -ne 0) { throw "windeployqt failed" }
 
-          $vcRedist = & "client/scripts/vswhere.exe" -latest -find "VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" | Select-Object -First 1
-          if ($vcRedist -and (Test-Path $vcRedist)) {
-            Copy-Item "$vcRedist\*.dll" $dist/ -Force
+          Remove-Item "$dist/msvcp140*.dll","$dist/vcruntime140*.dll","$dist/concrt140.dll" -Force -ErrorAction SilentlyContinue
+          $vcRedistDirs = & "client/scripts/vswhere.exe" -latest -find "VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" |
+            Where-Object { $_ -and (Test-Path "$_\msvcp140.dll") -and ($_ -notmatch '\\onecore\\|\\spectre\\') } |
+            Sort-Object { (Get-Item "$_\msvcp140.dll").VersionInfo.FileVersionRaw } -Descending
+          $vcRedist = $vcRedistDirs | Select-Object -First 1
+          if (-not $vcRedist) {
+            throw "Failed to locate modern x64 VC++ CRT redistributable directory"
+          }
+          Write-Host "Using VC++ CRT from: $vcRedist"
+          Copy-Item "$vcRedist\*.dll" $dist/ -Force
+          $msvcpVer = (Get-Item "$dist/msvcp140.dll").VersionInfo.FileVersionRaw
+          Write-Host "Bundled msvcp140.dll version: $msvcpVer"
+          if ($msvcpVer -lt [version]"14.40.0.0") {
+            throw "Bundled msvcp140.dll ($msvcpVer) is < 14.40 and incompatible with MSVC 14.4x constexpr mutexes"
           }
 
           Write-Host "=== SMOKE TESTS ==="

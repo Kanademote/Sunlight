@@ -16,8 +16,8 @@
 #include <QTimer>
 
 // GitHub repository for update checks
-#define GITHUB_OWNER "qiin2333"
-#define GITHUB_REPO  "moonlight-qt"
+#define GITHUB_OWNER "Kanademote"
+#define GITHUB_REPO  "Sunlight"
 
 AutoUpdateChecker::AutoUpdateChecker(QObject *parent) :
     QObject(parent)
@@ -35,7 +35,7 @@ AutoUpdateChecker::AutoUpdateChecker(QObject *parent) :
             this, &AutoUpdateChecker::handleUpdateCheckRequestFinished);
 
     QString currentVersion(VERSION_STR);
-    qDebug() << "Current Moonlight version:" << currentVersion;
+    qDebug() << "Current Sunlight version:" << currentVersion;
     m_CurrentVersion = VersionUtils::parseRelease(currentVersion);
 
     // Should at least have a 1.0-style version number
@@ -164,7 +164,7 @@ QString AutoUpdateChecker::getPreferredAssetSuffix() const
 QString AutoUpdateChecker::getExpectedAssetSuffix() const
 {
 #if defined(Q_OS_WIN32)
-    return isPortableInstall() ? QStringLiteral(".zip") : QStringLiteral(".exe");
+    return QStringLiteral("-Windows-%1.zip").arg(getCurrentBuildArch());
 #elif defined(Q_OS_DARWIN)
     return QStringLiteral(".dmg");
 #elif defined(APP_IMAGE)
@@ -186,11 +186,7 @@ bool AutoUpdateChecker::isPortableInstall() const
 QString AutoUpdateChecker::getExpectedAssetPrefix() const
 {
 #if defined(Q_OS_WIN32)
-    if (isPortableInstall()) {
-        return QStringLiteral("Moonlight-VPlus-Portable-%1-").arg(getCurrentBuildArch());
-    }
-
-    return QStringLiteral("Moonlight-VPlus-Setup-");
+    return QStringLiteral("Sunlight-v");
 #else
     return QString();
 #endif
@@ -318,15 +314,6 @@ void AutoUpdateChecker::handleUpdateCheckRequestFinished(QNetworkReply* reply)
                         QString assetName = assetObj["name"].toString();
                         bool prefixMatches = expectedPrefix.isEmpty() ||
                                              assetName.startsWith(expectedPrefix, Qt::CaseInsensitive);
-#if defined(Q_OS_WIN32)
-                        // Accept pre-rebrand assets while users transition from Moonlight PC.
-                        if (!prefixMatches) {
-                            const QString legacyPrefix = isPortableInstall()
-                                    ? QStringLiteral("MoonlightPortable-%1-").arg(getCurrentBuildArch())
-                                    : QStringLiteral("MoonlightSetup-");
-                            prefixMatches = assetName.startsWith(legacyPrefix, Qt::CaseInsensitive);
-                        }
-#endif
                         bool suffixMatches = assetName.endsWith(expectedSuffix, Qt::CaseInsensitive);
 
                         if (!prefixMatches || !suffixMatches) {
