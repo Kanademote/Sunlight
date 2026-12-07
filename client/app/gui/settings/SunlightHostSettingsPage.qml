@@ -25,6 +25,45 @@ Column {
             onToggled: function(val) { SunlightHostManager.autoStartHost = val }
         }
 
+        ToggleRow {
+            applicable: SunlightHostManager.elevatedServiceAvailable
+            title: qsTr("Run Host as Elevated Windows Service (SYSTEM)")
+            searchKeywords: "windows service system elevation uac lock screen"
+            description: qsTr("Recommended for UAC prompts, lock screen, and administrator game capture.")
+            checked: SunlightHostManager.useSystemService
+            onToggled: function(val) {
+                SunlightHostManager.useSystemService = val
+                if (val && !SunlightHostManager.serviceInstalled) {
+                    SunlightHostManager.installSystemService()
+                }
+            }
+        }
+
+        SettingsRow {
+            applicable: SunlightHostManager.elevatedServiceAvailable
+            title: qsTr("SunlightHostService Status")
+            searchKeywords: "install uninstall windows service"
+            description: SunlightHostManager.serviceInstalled
+                         ? (SunlightHostManager.serviceRunning ? qsTr("Installed & Running (SYSTEM)") : qsTr("Installed (Stopped)"))
+                         : qsTr("Not installed")
+
+            RowLayout {
+                spacing: Theme.spaceSm
+
+                HardButton {
+                    visible: !SunlightHostManager.serviceInstalled
+                    text: qsTr("Install Service")
+                    onClicked: SunlightHostManager.installSystemService()
+                }
+
+                HardButton {
+                    visible: SunlightHostManager.serviceInstalled
+                    text: qsTr("Uninstall Service")
+                    onClicked: SunlightHostManager.uninstallSystemService()
+                }
+            }
+        }
+
         SettingsRow {
             title: qsTr("Sunshine Executable Path")
             searchKeywords: "sunshine binary executable path"

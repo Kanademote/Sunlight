@@ -96,8 +96,8 @@ pub fn bind_udp_socket(bind_addr: SocketAddr) -> Result<Arc<UdpSocket>> {
     #[cfg(all(unix, not(target_os = "solaris"), not(target_os = "illumos")))]
     let _ = sock.set_reuse_port(true);
     sock.set_nonblocking(true)?;
-    let _ = sock.set_send_buffer_size(2 * 1024 * 1024);
-    let _ = sock.set_recv_buffer_size(2 * 1024 * 1024);
+    let _ = sock.set_send_buffer_size(4 * 1024 * 1024);
+    let _ = sock.set_recv_buffer_size(4 * 1024 * 1024);
     sock.bind(&bind_addr.into())?;
     let std_sock: std::net::UdpSocket = sock.into();
     disable_udp_connreset(&std_sock);

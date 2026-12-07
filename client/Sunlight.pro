@@ -12,7 +12,7 @@ app.depends = qmdnsengine moonlight-common-c h264bitstream
     app.depends += clipboard-helper
 }
 win32:!winrt {
-    SUBDIRS += AntiHooking
+    SUBDIRS += AntiHooking sunlight-host-svc
     app.depends += AntiHooking
 }
 

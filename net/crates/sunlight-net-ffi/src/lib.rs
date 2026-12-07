@@ -25,6 +25,8 @@ struct FfiCreateConfig {
     #[serde(default)]
     server_public_key: Option<String>,
     #[serde(default)]
+    access_token: Option<String>,
+    #[serde(default)]
     enable_udp_p2p: Option<bool>,
     #[serde(default)]
     enable_tcp_p2p: Option<bool>,
@@ -145,6 +147,7 @@ pub unsafe extern "C" fn sunlight_net_create(config_json: *const c_char) -> *mut
         }
         net_cfg.relay_server = parsed.relay_server.filter(|s| !s.trim().is_empty());
         net_cfg.server_public_key = parsed.server_public_key.filter(|s| !s.trim().is_empty());
+        net_cfg.access_token = parsed.access_token.filter(|s| !s.trim().is_empty());
         if let Some(v) = parsed.enable_udp_p2p {
             net_cfg.enable_udp_p2p = v;
         }

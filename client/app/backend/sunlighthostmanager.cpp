@@ -1,4 +1,5 @@
 #include "sunlighthostmanager.h"
+#include "dpapisecret.h"
 
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -9,6 +10,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMap>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRandomGenerator>
@@ -17,6 +19,15 @@
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QUrl>
+
+#ifdef Q_OS_WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <Windows.h>
+#include <ShlObj.h>
+#include <shellapi.h>
+#endif
 
 namespace {
 constexpr const char* SETTINGS_GROUP = "SunlightHost";
@@ -39,11 +50,18 @@ SunlightHostManager::SunlightHostManager(QObject* parent)
     m_CustomBinaryPath = settings.value("binaryPath").toString();
     m_BasePort = qBound(1030, settings.value("basePort", 47989).toInt(), 65500);
     m_AutoStart = settings.value("autoStart", false).toBool();
-    m_ApiPassword = settings.value("apiPassword").toString();
+    m_UseSystemService = settings.value("useSystemService", false).toBool();
+    bool legacyPlain = false;
+    m_ApiPassword = SunlightSecret::unprotectSecret(settings.value("apiPassword").toString(), &legacyPlain);
+    if (legacyPlain && !m_ApiPassword.isEmpty()) {
+        settings.setValue("apiPassword", SunlightSecret::protectSecret(m_ApiPassword));
+    }
     m_CredsProvisioned = settings.value("credsProvisioned", false).toBool();
     settings.endGroup();
 
     m_ResolvedBinaryPath = detectHostBinary();
+    m_ServiceBinaryPath = detectServiceBinary();
+    refreshServiceState();
 
     connect(m_Process, &QProcess::started, this, &SunlightHostManager::handleProcessStarted);
     connect(m_Process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
@@ -61,13 +79,16 @@ SunlightHostManager::SunlightHostManager(QObject* parent)
 
     m_PollTimer->setInterval(2500);
     connect(m_PollTimer, &QTimer::timeout, this, &SunlightHostManager::refreshStatus);
+    if (m_ServiceRunning) {
+        m_PollTimer->start();
+    }
 
     if (QCoreApplication::instance()) {
         connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit,
                 this, &SunlightHostManager::handleAboutToQuit);
     }
 
-    if (m_AutoStart && hostInstalled()) {
+    if (m_AutoStart && hostInstalled() && !hostRunning()) {
         QTimer::singleShot(300, this, &SunlightHostManager::startHost);
     }
 }
@@ -128,13 +149,19 @@ bool SunlightHostManager::hostInstalled() const
 
 bool SunlightHostManager::hostRunning() const
 {
-    return m_Process && m_Process->state() == QProcess::Running;
+    if (m_Process && m_Process->state() == QProcess::Running) {
+        return true;
+    }
+    return m_ServiceInstalled && m_ServiceRunning;
 }
 
 QString SunlightHostManager::hostStateText() const
 {
     if (!hostInstalled()) {
         return tr("Host Binary Not Found");
+    }
+    if (m_ServiceRunning) {
+        return tr("Running (SYSTEM Service)");
     }
     if (!m_Process) {
         return tr("Stopped");
@@ -148,6 +175,145 @@ QString SunlightHostManager::hostStateText() const
     default:
         return tr("Stopped");
     }
+}
+
+QString SunlightHostManager::detectServiceBinary() const
+{
+#ifdef Q_OS_WIN32
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QStringList candidates = {
+        QDir(appDir).filePath(QStringLiteral("host/sunlight-host-svc.exe")),
+        QDir(appDir).filePath(QStringLiteral("sunlight-host-svc.exe")),
+    };
+    for (const QString& candidate : candidates) {
+        if (QFileInfo::exists(candidate)) {
+            return candidate;
+        }
+    }
+#endif
+    return QString();
+}
+
+bool SunlightHostManager::elevatedServiceAvailable() const
+{
+    return !m_ServiceBinaryPath.isEmpty() && QFileInfo::exists(m_ServiceBinaryPath);
+}
+
+bool SunlightHostManager::useSystemService() const
+{
+    return m_UseSystemService;
+}
+
+void SunlightHostManager::setUseSystemService(bool enabled)
+{
+    if (m_UseSystemService == enabled) {
+        return;
+    }
+    m_UseSystemService = enabled;
+    QSettings settings;
+    settings.beginGroup(SETTINGS_GROUP);
+    settings.setValue("useSystemService", m_UseSystemService);
+    settings.endGroup();
+    emit configChanged();
+}
+
+void SunlightHostManager::refreshServiceState()
+{
+    bool installed = false;
+    bool running = false;
+#ifdef Q_OS_WIN32
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (scm) {
+        SC_HANDLE svc = OpenServiceW(scm, L"SunlightHostService", SERVICE_QUERY_STATUS);
+        if (svc) {
+            installed = true;
+            SERVICE_STATUS_PROCESS ssp{};
+            DWORD needed = 0;
+            if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &needed)) {
+                running = (ssp.dwCurrentState == SERVICE_RUNNING || ssp.dwCurrentState == SERVICE_START_PENDING);
+            }
+            CloseServiceHandle(svc);
+        }
+        CloseServiceHandle(scm);
+    }
+#endif
+    const bool changed = (installed != m_ServiceInstalled) || (running != m_ServiceRunning);
+    m_ServiceInstalled = installed;
+    m_ServiceRunning = running;
+    if (m_ServiceRunning && !m_PollTimer->isActive()) {
+        m_PollTimer->start();
+    }
+    if (changed) {
+        emit statusChanged();
+    }
+}
+
+bool SunlightHostManager::runServiceHelper(const QStringList& args, bool requireAdmin, QString* outError)
+{
+#ifndef Q_OS_WIN32
+    Q_UNUSED(args)
+    Q_UNUSED(requireAdmin)
+    if (outError) *outError = tr("Windows service control is only available on Windows.");
+    return false;
+#else
+    m_ServiceBinaryPath = detectServiceBinary();
+    if (!elevatedServiceAvailable()) {
+        if (outError) *outError = tr("sunlight-host-svc.exe not found alongside Sunlight.");
+        return false;
+    }
+
+    auto quoteWinArg = [](const QString& s) {
+        QString out = s;
+        out.replace(QLatin1Char('"'), QStringLiteral("\\\""));
+        return QLatin1Char('"') + out + QLatin1Char('"');
+    };
+
+    if (!requireAdmin || IsUserAnAdmin()) {
+        QProcess proc;
+        proc.setProcessChannelMode(QProcess::MergedChannels);
+        proc.start(m_ServiceBinaryPath, args);
+        if (!proc.waitForFinished(25000) || proc.exitCode() != 0) {
+            if (outError) {
+                const QString detail = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+                *outError = detail.isEmpty() ? tr("Service helper failed (code %1)").arg(proc.exitCode()) : detail;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    QStringList quoted;
+    quoted.reserve(args.size());
+    for (const QString& a : args) {
+        quoted.append(quoteWinArg(a));
+    }
+    const std::wstring exeW = QDir::toNativeSeparators(m_ServiceBinaryPath).toStdWString();
+    const std::wstring paramsW = quoted.join(QLatin1Char(' ')).toStdWString();
+
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"runas";
+    sei.lpFile = exeW.c_str();
+    sei.lpParameters = paramsW.c_str();
+    sei.nShow = SW_HIDE;
+
+    if (!ShellExecuteExW(&sei)) {
+        if (outError) *outError = tr("Elevation canceled or denied.");
+        return false;
+    }
+    DWORD exitCode = 1;
+    if (sei.hProcess) {
+        WaitForSingleObject(sei.hProcess, 25000);
+        GetExitCodeProcess(sei.hProcess, &exitCode);
+        CloseHandle(sei.hProcess);
+    }
+    if (exitCode != 0) {
+        if (outError) *outError = tr("Elevated service helper exited with code %1").arg(exitCode);
+        return false;
+    }
+    return true;
+#endif
 }
 
 QString SunlightHostManager::hostBinaryPath() const
@@ -229,7 +395,7 @@ QString SunlightHostManager::ensureApiPassword()
     m_ApiPassword = generated;
     QSettings settings;
     settings.beginGroup(SETTINGS_GROUP);
-    settings.setValue("apiPassword", m_ApiPassword);
+    settings.setValue("apiPassword", SunlightSecret::protectSecret(m_ApiPassword));
     settings.endGroup();
     return m_ApiPassword;
 }
@@ -241,19 +407,74 @@ bool SunlightHostManager::ensureManagedConfigAndCreds(const QString& binPath)
     const QString statePath = QDir(hostDir).filePath(QStringLiteral("sunshine_state.json"));
     const QString logPath = QDir(hostDir).filePath(QStringLiteral("sunshine.log"));
 
+    const QMap<QString, QString> managedValues = {
+        { QStringLiteral("system_tray"), QStringLiteral("disabled") },
+        { QStringLiteral("port"), QString::number(m_BasePort) },
+        { QStringLiteral("origin_web_ui_allowed"), QStringLiteral("pc") },
+        { QStringLiteral("file_state"), QDir::toNativeSeparators(statePath) },
+        { QStringLiteral("credentials_file"), QDir::toNativeSeparators(statePath) },
+        { QStringLiteral("log_path"), QDir::toNativeSeparators(logPath) },
+    };
+
+    QStringList existingLines;
+    bool hasSunshineName = false;
+    if (QFileInfo::exists(confPath)) {
+        QFile inFile(confPath);
+        if (inFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            QTextStream in(&inFile);
+            while (!in.atEnd()) {
+                existingLines.append(in.readLine());
+            }
+            inFile.close();
+        }
+    }
+
+    QSet<QString> writtenKeys;
+    QStringList mergedLines;
+    mergedLines.reserve(existingLines.size() + managedValues.size() + 2);
+    for (const QString& rawLine : existingLines) {
+        const QString trimmed = rawLine.trimmed();
+        if (trimmed.isEmpty() || trimmed.startsWith(QLatin1Char('#')) || trimmed.startsWith(QLatin1Char(';'))) {
+            mergedLines.append(rawLine);
+            continue;
+        }
+        const int eqIdx = rawLine.indexOf(QLatin1Char('='));
+        if (eqIdx <= 0) {
+            mergedLines.append(rawLine);
+            continue;
+        }
+        const QString key = rawLine.left(eqIdx).trimmed();
+        if (key == QStringLiteral("sunshine_name")) {
+            hasSunshineName = true;
+            mergedLines.append(rawLine);
+        } else if (managedValues.contains(key)) {
+            if (!writtenKeys.contains(key)) {
+                mergedLines.append(key + QStringLiteral(" = ") + managedValues.value(key));
+                writtenKeys.insert(key);
+            }
+        } else {
+            mergedLines.append(rawLine);
+        }
+    }
+
+    if (!hasSunshineName) {
+        mergedLines.append(QStringLiteral("sunshine_name = ") + QHostInfo::localHostName());
+    }
+    for (auto it = managedValues.constBegin(); it != managedValues.constEnd(); ++it) {
+        if (!writtenKeys.contains(it.key())) {
+            mergedLines.append(it.key() + QStringLiteral(" = ") + it.value());
+        }
+    }
+
     QFile file(confPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
         m_LastError = tr("Failed to write Sunshine config at %1").arg(confPath);
         return false;
     }
     QTextStream out(&file);
-    out << "system_tray = disabled\n";
-    out << "port = " << m_BasePort << "\n";
-    out << "origin_web_ui_allowed = pc\n";
-    out << "sunshine_name = " << QHostInfo::localHostName() << "\n";
-    out << "file_state = " << QDir::toNativeSeparators(statePath) << "\n";
-    out << "credentials_file = " << QDir::toNativeSeparators(statePath) << "\n";
-    out << "log_path = " << QDir::toNativeSeparators(logPath) << "\n";
+    for (const QString& line : mergedLines) {
+        out << line << '\n';
+    }
     file.close();
 
     const QString pass = ensureApiPassword();
@@ -278,24 +499,94 @@ bool SunlightHostManager::ensureManagedConfigAndCreds(const QString& binPath)
 void SunlightHostManager::redetectHostBinary()
 {
     m_ResolvedBinaryPath = detectHostBinary();
+    m_ServiceBinaryPath = detectServiceBinary();
+    refreshServiceState();
     emit configChanged();
+    emit statusChanged();
+}
+
+void SunlightHostManager::installSystemService()
+{
+    m_ResolvedBinaryPath = detectHostBinary();
+    if (!hostInstalled()) {
+        m_LastError = tr("Sunshine host executable not found.");
+        emit statusChanged();
+        return;
+    }
+    m_LastError.clear();
+    if (!ensureManagedConfigAndCreds(m_ResolvedBinaryPath)) {
+        emit statusChanged();
+        return;
+    }
+    if (m_Process && m_Process->state() != QProcess::NotRunning) {
+        stopHost();
+    }
+    const QString svcLog = QDir(dataDirPath()).filePath(QStringLiteral("sunlight-host-svc.log"));
+    QStringList args = {
+        QStringLiteral("--install"),
+        QStringLiteral("--binary"), QDir::toNativeSeparators(m_ResolvedBinaryPath),
+        QStringLiteral("--config"), QDir::toNativeSeparators(configFilePath()),
+        QStringLiteral("--log"), QDir::toNativeSeparators(svcLog),
+        QStringLiteral("--start"),
+    };
+    if (m_AutoStart) {
+        args.append(QStringLiteral("--auto-start"));
+    }
+    QString err;
+    if (!runServiceHelper(args, true, &err)) {
+        m_LastError = err;
+    } else {
+        setUseSystemService(true);
+    }
+    refreshServiceState();
+    emit statusChanged();
+}
+
+void SunlightHostManager::uninstallSystemService()
+{
+    m_LastError.clear();
+    QString err;
+    if (!runServiceHelper({ QStringLiteral("--uninstall") }, true, &err)) {
+        m_LastError = err;
+    } else {
+        setUseSystemService(false);
+    }
+    refreshServiceState();
     emit statusChanged();
 }
 
 void SunlightHostManager::startHost()
 {
     m_ResolvedBinaryPath = detectHostBinary();
+    refreshServiceState();
     if (!hostInstalled()) {
         m_LastError = tr("Sunshine host executable not found. Place it in host/sunshine.exe or configure its path.");
         emit statusChanged();
         return;
     }
-    if (m_Process->state() != QProcess::NotRunning) {
-        return;
-    }
     m_LastError.clear();
     if (!ensureManagedConfigAndCreds(m_ResolvedBinaryPath)) {
         emit statusChanged();
+        return;
+    }
+
+    if (m_UseSystemService && m_ServiceInstalled) {
+        if (!m_ServiceRunning) {
+            QString err;
+            if (!runServiceHelper({ QStringLiteral("--start") }, true, &err)) {
+                m_LastError = err;
+            }
+            refreshServiceState();
+        }
+        if (m_ServiceRunning) {
+            m_PollTimer->start();
+            QTimer::singleShot(800, this, &SunlightHostManager::refreshStatus);
+        }
+        emit statusChanged();
+        return;
+    }
+
+    if (m_Process->state() != QProcess::NotRunning) {
         return;
     }
     m_ShuttingDown = false;
@@ -308,14 +599,21 @@ void SunlightHostManager::startHost()
 void SunlightHostManager::stopHost()
 {
     m_PollTimer->stop();
-    if (!m_Process || m_Process->state() == QProcess::NotRunning) {
-        return;
+    refreshServiceState();
+    if (m_ServiceInstalled && m_ServiceRunning) {
+        QString err;
+        if (!runServiceHelper({ QStringLiteral("--stop") }, true, &err)) {
+            m_LastError = err;
+        }
+        refreshServiceState();
     }
-    m_ShuttingDown = true;
-    m_Process->terminate();
-    if (!m_Process->waitForFinished(3500)) {
-        m_Process->kill();
-        m_Process->waitForFinished(2000);
+    if (m_Process && m_Process->state() != QProcess::NotRunning) {
+        m_ShuttingDown = true;
+        m_Process->terminate();
+        if (!m_Process->waitForFinished(3500)) {
+            m_Process->kill();
+            m_Process->waitForFinished(2000);
+        }
     }
     emit statusChanged();
 }
@@ -357,8 +655,16 @@ void SunlightHostManager::handleProcessError(QProcess::ProcessError)
 
 void SunlightHostManager::handleAboutToQuit()
 {
+    // Intentionally leave SunlightHostService running on quit if user chose persistent service mode;
+    // only terminate child user-mode host process.
     if (m_Process && m_Process->state() != QProcess::NotRunning) {
-        stopHost();
+        m_PollTimer->stop();
+        m_ShuttingDown = true;
+        m_Process->terminate();
+        if (!m_Process->waitForFinished(3500)) {
+            m_Process->kill();
+            m_Process->waitForFinished(2000);
+        }
     }
 }
 
@@ -398,6 +704,7 @@ void SunlightHostManager::postApiJson(const QString& path, const QByteArray& bod
 
 void SunlightHostManager::refreshStatus()
 {
+    refreshServiceState();
     if (!hostRunning()) {
         return;
     }

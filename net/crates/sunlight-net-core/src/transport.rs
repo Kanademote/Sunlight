@@ -24,7 +24,7 @@ use tracing::debug;
 
 const KCP_CONV: u32 = 0x5355_4E4C; // "SUNL"
 const RELAY_VIDEO_QUEUE_CAP: usize = 64;
-const UDP_DATA_QUEUE_CAP: usize = 512;
+const UDP_DATA_QUEUE_CAP: usize = 2048;
 const TCP_CHANNEL_CAP: usize = 256;
 
 #[inline]
@@ -87,6 +87,7 @@ impl SharedStats {
             udp_audio_packets: self.udp_audio_packets.load(Ordering::Relaxed),
             udp_control_packets: self.udp_control_packets.load(Ordering::Relaxed),
             dropped_video_packets: self.dropped_video_packets.load(Ordering::Relaxed),
+            closed: self.closed.load(Ordering::Relaxed),
         }
     }
 }
@@ -98,7 +99,7 @@ enum OutboundCmd {
         rx_from_local: mpsc::Receiver<Bytes>,
         tx_to_local: mpsc::Sender<Bytes>,
     },
-    Udp {
+    UdpCtrlOrAudio {
         channel: UdpChannel,
         payload: Bytes,
     },
@@ -107,7 +108,8 @@ enum OutboundCmd {
 
 #[derive(Clone)]
 pub struct PeerSessionHandle {
-    cmd_tx: mpsc::Sender<OutboundCmd>,
+    ctrl_tx: mpsc::Sender<OutboundCmd>,
+    video_tx: mpsc::Sender<Bytes>,
     next_stream_id: Arc<AtomicU32>,
     stats: Arc<SharedStats>,
 }
@@ -132,7 +134,7 @@ impl PeerSessionHandle {
         let stream_id = self.next_stream_id.fetch_add(1, Ordering::Relaxed);
         let (tx_from_local, rx_from_local) = mpsc::channel(TCP_CHANNEL_CAP);
         let (tx_to_local, rx_to_local) = mpsc::channel(TCP_CHANNEL_CAP);
-        self.cmd_tx
+        self.ctrl_tx
             .send(OutboundCmd::OpenTcp {
                 stream_id,
                 service,
@@ -145,12 +147,22 @@ impl PeerSessionHandle {
     }
 
     pub fn try_send_udp(&self, channel: UdpChannel, payload: Bytes) {
-        let _ = self.cmd_tx.try_send(OutboundCmd::Udp { channel, payload });
+        if matches!(channel, UdpChannel::Video) {
+            if self.video_tx.try_send(payload).is_err() {
+                self.stats
+                    .dropped_video_packets
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+        } else {
+            let _ = self
+                .ctrl_tx
+                .try_send(OutboundCmd::UdpCtrlOrAudio { channel, payload });
+        }
     }
 
     pub async fn close(&self) {
         self.stats.closed.store(true, Ordering::Relaxed);
-        let _ = self.cmd_tx.send(OutboundCmd::Close).await;
+        let _ = self.ctrl_tx.send(OutboundCmd::Close).await;
     }
 }
 
@@ -394,13 +406,15 @@ fn spawn_dual_plane_loop(
     is_client: bool,
 ) -> PeerSessionRunner {
     let stats = SharedStats::new(mode);
-    let (cmd_tx, mut cmd_rx) = mpsc::channel::<OutboundCmd>(1024);
+    let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<OutboundCmd>(512);
+    let (video_tx, mut video_rx) = mpsc::channel::<Bytes>(1024);
     let (incoming_tx, incoming_rx) = mpsc::channel::<IncomingEvent>(64);
     let (udp_tx, udp_rx) = mpsc::channel::<(UdpChannel, Bytes)>(UDP_DATA_QUEUE_CAP);
 
     let next_id_init = if is_client { 1 } else { 2 };
     let handle = PeerSessionHandle {
-        cmd_tx,
+        ctrl_tx,
+        video_tx,
         next_stream_id: Arc::new(AtomicU32::new(next_id_init)),
         stats: stats.clone(),
     };
@@ -410,7 +424,7 @@ fn spawn_dual_plane_loop(
         let kcp_out_queue = KcpOutputBuffer::default();
         let mut kcp = Kcp::new(KCP_CONV, kcp_out_queue.clone());
         kcp.set_nodelay(true, 10, 2, true);
-        kcp.set_wndsize(256, 256);
+        kcp.set_wndsize(512, 512);
         let _ = kcp.set_mtu(1280);
 
         let (mux_tx, mut mux_rx) = mpsc::channel::<TunnelFrame>(512);
@@ -446,58 +460,60 @@ fn spawn_dual_plane_loop(
             }
 
             tokio::select! {
+                biased;
                 _ = kcp_tick.tick() => {
                     let _ = kcp.update(now_ms_u32(start));
+                    if kcp.wait_snd() > 0 {
+                        let _ = kcp.flush();
+                    }
                     if last_rx.elapsed() > Duration::from_secs(30) {
                         debug!("DualPlane UDP idle timeout with {peer_addr}");
                         break;
                     }
                 }
-                _ = keepalive_tick.tick() => {
-                    let ts = now_unix_us().to_le_bytes();
-                    if let Ok((seq, ct)) = cipher.encrypt_datagram(UdpPacketType::KeepalivePing as u8, &ts) {
-                        let mut wire = Vec::new();
-                        UdpPacketHeader { pkt_type: UdpPacketType::KeepalivePing, seq }.encode_into(&mut wire, &ct);
-                        let _ = udp_sock.send_to(&wire, peer_addr).await;
-                    }
-                }
-                Some(frame) = mux_rx.recv() => {
-                    let encoded = frame.encode();
-                    let _ = kcp.send(&encoded);
-                    let _ = kcp.flush();
-                }
-                cmd = cmd_rx.recv() => {
+                cmd = ctrl_rx.recv() => {
                     match cmd {
                         Some(OutboundCmd::OpenTcp { stream_id, service, mut rx_from_local, tx_to_local }) => {
                             tcp_streams.lock().await.insert(stream_id, tx_to_local);
-                            let _ = kcp.send(&TunnelFrame::TcpOpen { stream_id, service }.encode());
+                            if let Err(e) = kcp.send(&TunnelFrame::TcpOpen { stream_id, service }.encode()) {
+                                debug!("kcp send TcpOpen error: {e}");
+                                break;
+                            }
                             let _ = kcp.flush();
                             let mux_tx_c = mux_tx.clone();
                             let streams_c = tcp_streams.clone();
                             tokio::spawn(async move {
                                 while let Some(chunk) = rx_from_local.recv().await {
-                                    if mux_tx_c.send(TunnelFrame::TcpData { stream_id, payload: chunk }).await.is_err() {
-                                        break;
+                                    if !chunk.is_empty()
+                                        && mux_tx_c
+                                            .send(TunnelFrame::TcpData { stream_id, payload: chunk })
+                                            .await
+                                            .is_err()
+                                    {
+                                        streams_c.lock().await.remove(&stream_id);
+                                        return;
                                     }
                                 }
-                                streams_c.lock().await.remove(&stream_id);
-                                let _ = mux_tx_c.send(TunnelFrame::TcpClose { stream_id }).await;
+                                // Signal write half-close (EOF) while keeping receive half open for response data
+                                let _ = mux_tx_c
+                                    .send(TunnelFrame::TcpData {
+                                        stream_id,
+                                        payload: Bytes::new(),
+                                    })
+                                    .await;
                             });
                         }
-                        Some(OutboundCmd::Udp { channel, payload }) => {
+                        Some(OutboundCmd::UdpCtrlOrAudio { channel, payload }) => {
                             let pkt_type = match channel {
                                 UdpChannel::Control => {
                                     stats.udp_control_packets.fetch_add(1, Ordering::Relaxed);
                                     UdpPacketType::UdpControl
                                 }
-                                UdpChannel::Video => {
-                                    stats.udp_video_packets.fetch_add(1, Ordering::Relaxed);
-                                    UdpPacketType::UdpVideo
-                                }
                                 UdpChannel::Audio => {
                                     stats.udp_audio_packets.fetch_add(1, Ordering::Relaxed);
                                     UdpPacketType::UdpAudio
                                 }
+                                UdpChannel::Video => UdpPacketType::UdpVideo,
                             };
                             if let Ok((seq, ct)) = cipher.encrypt_datagram(pkt_type as u8, &payload) {
                                 let mut wire = Vec::new();
@@ -508,6 +524,32 @@ fn spawn_dual_plane_loop(
                             }
                         }
                         Some(OutboundCmd::Close) | None => break,
+                    }
+                }
+                Some(frame) = mux_rx.recv(), if kcp.wait_snd() < 384 => {
+                    let encoded = frame.encode();
+                    if let Err(e) = kcp.send(&encoded) {
+                        debug!("kcp send frame error: {e}");
+                        break;
+                    }
+                    let _ = kcp.flush();
+                }
+                Some(payload) = video_rx.recv() => {
+                    stats.udp_video_packets.fetch_add(1, Ordering::Relaxed);
+                    if let Ok((seq, ct)) = cipher.encrypt_datagram(UdpPacketType::UdpVideo as u8, &payload) {
+                        let mut wire = Vec::new();
+                        UdpPacketHeader { pkt_type: UdpPacketType::UdpVideo, seq }.encode_into(&mut wire, &ct);
+                        if let Ok(n) = udp_sock.send_to(&wire, peer_addr).await {
+                            stats.tx_bytes.fetch_add(n as u64, Ordering::Relaxed);
+                        }
+                    }
+                }
+                _ = keepalive_tick.tick() => {
+                    let ts = now_unix_us().to_le_bytes();
+                    if let Ok((seq, ct)) = cipher.encrypt_datagram(UdpPacketType::KeepalivePing as u8, &ts) {
+                        let mut wire = Vec::new();
+                        UdpPacketHeader { pkt_type: UdpPacketType::KeepalivePing, seq }.encode_into(&mut wire, &ct);
+                        let _ = udp_sock.send_to(&wire, peer_addr).await;
                     }
                 }
                 recv_res = udp_sock.recv_from(&mut recv_buf) => {
@@ -685,13 +727,15 @@ fn spawn_stream_loop(
     is_client: bool,
 ) -> PeerSessionRunner {
     let stats = SharedStats::new(mode);
-    let (cmd_tx, mut cmd_rx) = mpsc::channel::<OutboundCmd>(1024);
+    let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<OutboundCmd>(512);
+    let (video_tx, mut video_rx) = mpsc::channel::<Bytes>(1024);
     let (incoming_tx, incoming_rx) = mpsc::channel::<IncomingEvent>(64);
     let (udp_tx, udp_rx) = mpsc::channel::<(UdpChannel, Bytes)>(UDP_DATA_QUEUE_CAP);
 
     let next_id_init = if is_client { 1 } else { 2 };
     let handle = PeerSessionHandle {
-        cmd_tx,
+        ctrl_tx,
+        video_tx,
         next_stream_id: Arc::new(AtomicU32::new(next_id_init)),
         stats: stats.clone(),
     };
@@ -729,7 +773,7 @@ fn spawn_stream_loop(
                         break;
                     }
                 }
-                cmd = cmd_rx.recv() => {
+                cmd = ctrl_rx.recv() => {
                     match cmd {
                         Some(OutboundCmd::OpenTcp { stream_id, service, mut rx_from_local, tx_to_local }) => {
                             tcp_streams.lock().await.insert(stream_id, tx_to_local);
@@ -741,42 +785,51 @@ fn spawn_stream_loop(
                             let streams_c = tcp_streams.clone();
                             tokio::spawn(async move {
                                 while let Some(chunk) = rx_from_local.recv().await {
-                                    if prio_tx_c.send(TunnelFrame::TcpData { stream_id, payload: chunk }).await.is_err() {
-                                        break;
+                                    if !chunk.is_empty()
+                                        && prio_tx_c
+                                            .send(TunnelFrame::TcpData { stream_id, payload: chunk })
+                                            .await
+                                            .is_err()
+                                    {
+                                        streams_c.lock().await.remove(&stream_id);
+                                        return;
                                     }
                                 }
-                                streams_c.lock().await.remove(&stream_id);
-                                let _ = prio_tx_c.send(TunnelFrame::TcpClose { stream_id }).await;
+                                let _ = prio_tx_c
+                                    .send(TunnelFrame::TcpData {
+                                        stream_id,
+                                        payload: Bytes::new(),
+                                    })
+                                    .await;
                             });
                         }
-                        Some(OutboundCmd::Udp { channel, payload }) => {
+                        Some(OutboundCmd::UdpCtrlOrAudio { channel, payload }) => {
                             match channel {
-                                UdpChannel::Video => {
-                                    stats.udp_video_packets.fetch_add(1, Ordering::Relaxed);
-                                    if video_queue.len() >= RELAY_VIDEO_QUEUE_CAP {
-                                        video_queue.pop_front();
-                                        stats.dropped_video_packets.fetch_add(1, Ordering::Relaxed);
-                                    }
-                                    video_queue.push_back(payload);
-                                }
                                 UdpChannel::Audio => {
                                     stats.udp_audio_packets.fetch_add(1, Ordering::Relaxed);
-                                    let frame = TunnelFrame::UdpDatagram { channel, payload };
-                                    if send_stream_frame(&mut framed, &mut cipher, &frame, &stats).await.is_err() {
-                                        break;
-                                    }
                                 }
                                 UdpChannel::Control => {
                                     stats.udp_control_packets.fetch_add(1, Ordering::Relaxed);
-                                    let frame = TunnelFrame::UdpDatagram { channel, payload };
-                                    if send_stream_frame(&mut framed, &mut cipher, &frame, &stats).await.is_err() {
-                                        break;
-                                    }
                                 }
+                                UdpChannel::Video => {
+                                    stats.udp_video_packets.fetch_add(1, Ordering::Relaxed);
+                                }
+                            }
+                            let frame = TunnelFrame::UdpDatagram { channel, payload };
+                            if send_stream_frame(&mut framed, &mut cipher, &frame, &stats).await.is_err() {
+                                break;
                             }
                         }
                         Some(OutboundCmd::Close) | None => break,
                     }
+                }
+                Some(payload) = video_rx.recv() => {
+                    stats.udp_video_packets.fetch_add(1, Ordering::Relaxed);
+                    if video_queue.len() >= RELAY_VIDEO_QUEUE_CAP {
+                        video_queue.pop_front();
+                        stats.dropped_video_packets.fetch_add(1, Ordering::Relaxed);
+                    }
+                    video_queue.push_back(payload);
                 }
                 _ = keepalive_tick.tick() => {
                     let frame = TunnelFrame::Ping { ts_us: now_unix_us() };
@@ -876,19 +929,25 @@ async fn dispatch_tcp_frame(
             let streams_c = tcp_streams.clone();
             tokio::spawn(async move {
                 while let Some(chunk) = rx_from_local.recv().await {
-                    if out_c
-                        .send(TunnelFrame::TcpData {
-                            stream_id,
-                            payload: chunk,
-                        })
-                        .await
-                        .is_err()
+                    if !chunk.is_empty()
+                        && out_c
+                            .send(TunnelFrame::TcpData {
+                                stream_id,
+                                payload: chunk,
+                            })
+                            .await
+                            .is_err()
                     {
-                        break;
+                        streams_c.lock().await.remove(&stream_id);
+                        return;
                     }
                 }
-                streams_c.lock().await.remove(&stream_id);
-                let _ = out_c.send(TunnelFrame::TcpClose { stream_id }).await;
+                let _ = out_c
+                    .send(TunnelFrame::TcpData {
+                        stream_id,
+                        payload: Bytes::new(),
+                    })
+                    .await;
             });
             let _ = incoming_tx
                 .send(IncomingEvent::TcpOpen {

@@ -1,5 +1,6 @@
 #include "computerseeker.h"
 #include "computermanager.h"
+#include "sunlightnetworkmanager.h"
 #include <QTimer>
 
 ComputerSeeker::ComputerSeeker(ComputerManager *manager, QString computerName, QObject *parent)
@@ -29,7 +30,12 @@ void ComputerSeeker::start(int timeout)
     // NB: We don't do this unconditionally because it will wipe out the user's
     // manual address if they pass another reachable hostname/address.
     if (!findMatchingComputer()) {
-        m_ComputerManager->addNewHostManually(m_ComputerName);
+        if (m_ComputerName.startsWith(QStringLiteral("peer:"), Qt::CaseInsensitive)) {
+            m_ComputerManager->addRemotePeerById(
+                SunlightNetworkManager::normalizePeerId(m_ComputerName.mid(5)));
+        } else {
+            m_ComputerManager->addNewHostManually(m_ComputerName);
+        }
     }
 
     m_ComputerManager->startPolling();
@@ -50,6 +56,13 @@ void ComputerSeeker::onComputerUpdated(NvComputer *computer)
 bool ComputerSeeker::matchComputer(NvComputer *computer) const
 {
     QString value = m_ComputerName.toLower();
+
+    if (m_ComputerName.startsWith(QStringLiteral("peer:"), Qt::CaseInsensitive)) {
+        const QString normPeer = SunlightNetworkManager::normalizePeerId(m_ComputerName.mid(5));
+        if (!normPeer.isEmpty() && computer->sunlightPeerId == normPeer) {
+            return true;
+        }
+    }
 
     if (computer->name.toLower() == value || computer->uuid.toLower() == value) {
         return true;

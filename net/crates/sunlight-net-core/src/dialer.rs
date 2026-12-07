@@ -103,6 +103,12 @@ pub async fn dial_peer_session(
     let want_preferred = !force_relay && (net_cfg.enable_udp_p2p || net_cfg.enable_ipv6_p2p);
     let want_tcp_fallback = !force_relay && net_cfg.enable_tcp_p2p && want_preferred;
 
+    let effective_token = if opts.token.trim().is_empty() {
+        net_cfg.access_token.as_deref().unwrap_or("").trim().to_owned()
+    } else {
+        opts.token.trim().to_owned()
+    };
+
     let mut legs = Vec::new();
     if want_preferred || force_relay || !net_cfg.enable_tcp_p2p {
         legs.push(
@@ -110,7 +116,7 @@ pub async fn dial_peer_session(
                 net_cfg.clone(),
                 rz_host_port.clone(),
                 peer_id.to_owned(),
-                opts.token.clone(),
+                effective_token.clone(),
                 force_relay,
                 local_nat,
                 DialLegKind::Preferred,
@@ -124,7 +130,7 @@ pub async fn dial_peer_session(
                 net_cfg.clone(),
                 rz_host_port.clone(),
                 peer_id.to_owned(),
-                opts.token.clone(),
+                effective_token.clone(),
                 false,
                 local_nat,
                 DialLegKind::TcpFallback,
@@ -195,7 +201,7 @@ pub async fn dial_peer_session(
 
     // Reactive relay fallback if direct legs failed without a proactive RelayResponse
     if !force_relay {
-        return request_and_connect_relay(net_cfg, &rz_host_port, peer_id, &opts.token).await;
+        return request_and_connect_relay(net_cfg, &rz_host_port, peer_id, &effective_token).await;
     }
 
     Err(last_err.unwrap_or_else(|| anyhow!("failed to connect to peer {peer_id}")))

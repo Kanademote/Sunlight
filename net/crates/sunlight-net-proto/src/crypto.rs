@@ -311,7 +311,10 @@ impl StreamCipher {
     }
 }
 
-/// Independent per-datagram AEAD cipher with explicit sequence nonce and 64-packet anti-replay window.
+const REPLAY_WORDS: usize = 32;
+const REPLAY_WINDOW: u64 = (REPLAY_WORDS as u64) * 64; // 2048 packets
+
+/// Independent per-datagram AEAD cipher with explicit sequence nonce and 2048-packet anti-replay window.
 /// Used on Sunlight's Dual-Plane UDP path so out-of-order/dropped video/audio packets never break decryption.
 pub struct DatagramCipher {
     send_cipher: XSalsa20Poly1305,
@@ -320,7 +323,7 @@ pub struct DatagramCipher {
     recv_prefix: [u8; 8],
     send_seq: u64,
     highest_recv_seq: u64,
-    replay_bitmap: u64,
+    replay_bitmap: [u64; REPLAY_WORDS],
 }
 
 impl DatagramCipher {
@@ -342,7 +345,7 @@ impl DatagramCipher {
             recv_prefix,
             send_seq: 0,
             highest_recv_seq: 0,
-            replay_bitmap: 0,
+            replay_bitmap: [0u64; REPLAY_WORDS],
         })
     }
 
@@ -375,11 +378,16 @@ impl DatagramCipher {
         if seq == 0 {
             bail!("zero datagram sequence");
         }
-        // Check sliding anti-replay window BEFORE decrypt? Authenticate first, then update window!
+        // Check sliding anti-replay window before authenticating; commit window only after AEAD verify.
         if seq <= self.highest_recv_seq {
             let diff = self.highest_recv_seq - seq;
-            if diff >= 64 || ((self.replay_bitmap >> diff) & 1) != 0 {
-                bail!("replayed or stale datagram seq={seq}");
+            if diff >= REPLAY_WINDOW {
+                bail!("stale datagram seq={seq}");
+            }
+            let word = (diff / 64) as usize;
+            let bit = (diff % 64) as u32;
+            if ((self.replay_bitmap[word] >> bit) & 1) != 0 {
+                bail!("replayed datagram seq={seq}");
             }
         }
         let nonce = Self::build_nonce(&self.recv_prefix, pkt_type, seq);
@@ -390,15 +398,28 @@ impl DatagramCipher {
 
         if seq > self.highest_recv_seq {
             let shift = seq - self.highest_recv_seq;
-            if shift >= 64 {
-                self.replay_bitmap = 1;
+            if shift >= REPLAY_WINDOW {
+                self.replay_bitmap = [0u64; REPLAY_WORDS];
             } else {
-                self.replay_bitmap = (self.replay_bitmap << shift) | 1;
+                let word_shift = (shift / 64) as usize;
+                let bit_shift = (shift % 64) as u32;
+                let mut next = [0u64; REPLAY_WORDS];
+                for (i, slot) in next.iter_mut().enumerate().skip(word_shift) {
+                    let mut val = self.replay_bitmap[i - word_shift] << bit_shift;
+                    if bit_shift > 0 && i > word_shift {
+                        val |= self.replay_bitmap[i - word_shift - 1] >> (64 - bit_shift);
+                    }
+                    *slot = val;
+                }
+                self.replay_bitmap = next;
             }
+            self.replay_bitmap[0] |= 1;
             self.highest_recv_seq = seq;
         } else {
             let diff = self.highest_recv_seq - seq;
-            self.replay_bitmap |= 1u64 << diff;
+            let word = (diff / 64) as usize;
+            let bit = (diff % 64) as u32;
+            self.replay_bitmap[word] |= 1u64 << bit;
         }
 
         Ok(plaintext)
@@ -473,5 +494,16 @@ mod tests {
         assert_eq!(rx.decrypt_datagram(0x22, s2, &c2).unwrap(), b"pkt2");
         // Replay of s2 must fail
         assert!(rx.decrypt_datagram(0x22, s2, &c2).is_err());
+
+        // Deep reorder within 2048-packet window must succeed
+        let mut pkts = Vec::new();
+        for i in 0..1000u32 {
+            pkts.push(tx.encrypt_datagram(0x22, &i.to_le_bytes()).unwrap());
+        }
+        let (last_seq, last_ct) = pkts.last().unwrap().clone();
+        assert_eq!(rx.decrypt_datagram(0x22, last_seq, &last_ct).unwrap(), 999u32.to_le_bytes());
+        let (early_seq, early_ct) = pkts[0].clone();
+        assert_eq!(rx.decrypt_datagram(0x22, early_seq, &early_ct).unwrap(), 0u32.to_le_bytes());
+        assert!(rx.decrypt_datagram(0x22, early_seq, &early_ct).is_err());
     }
 }

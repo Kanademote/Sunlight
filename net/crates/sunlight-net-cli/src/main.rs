@@ -1,6 +1,8 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use std::io::Write;
 use std::path::PathBuf;
+use std::time::Duration;
 use sunlight_net_core::{
     dial_peer_bridge, start_rendezvous_agent, test_nat_type, DialOptions, HostBridgeConfig,
     NetworkConfig, PeerIdentity, PortMode,
@@ -22,6 +24,8 @@ struct Cli {
     relay: Option<String>,
     #[arg(long)]
     server_key: Option<String>,
+    #[arg(long, alias = "access-token", env = "SUNLIGHT_ACCESS_TOKEN", default_value = "")]
+    token: String,
     #[arg(long, default_value = "./sunlight-identity.json")]
     identity: PathBuf,
     #[command(subcommand)]
@@ -53,6 +57,10 @@ enum Command {
         base_port: u16,
         #[arg(long, default_value_t = false)]
         force_relay: bool,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+        #[arg(long)]
+        stats_file: Option<PathBuf>,
     },
 }
 
@@ -65,11 +73,13 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
+    let access_token = (!cli.token.trim().is_empty()).then(|| cli.token.trim().to_owned());
     let mut net_cfg = NetworkConfig {
         rendezvous_server: cli.rendezvous,
         nat_test_port: cli.nat_port,
         relay_server: cli.relay,
         server_public_key: cli.server_key,
+        access_token: access_token.clone(),
         ..Default::default()
     };
 
@@ -100,6 +110,7 @@ async fn main() -> Result<()> {
             println!("  Peer ID   : {} ({})", id.formatted_id(), id.id);
             println!("  Rendezvous: {}", net_cfg.rendezvous_server);
             println!("  Target    : {target_host}:{target_base_port}");
+            let _ = std::io::stdout().flush();
 
             let handle = start_rendezvous_agent(
                 net_cfg,
@@ -119,6 +130,8 @@ async fn main() -> Result<()> {
             ephemeral,
             base_port,
             force_relay,
+            json,
+            stats_file,
         } => {
             let bridge = dial_peer_bridge(
                 1,
@@ -131,20 +144,43 @@ async fn main() -> Result<()> {
                     } else {
                         PortMode::StandardOrOffset(base_port)
                     },
-                    token: String::new(),
+                    token: cli.token,
                 },
             )
             .await?;
             let ep = &bridge.endpoints;
-            println!("Connected to peer {} via {:?}", ep.peer_id, ep.transport_mode);
-            println!("  HTTP   : {}:{}", ep.bind_ip, ep.http_port);
-            println!("  HTTPS  : {}:{}", ep.bind_ip, ep.https_port);
-            println!("  RTSP   : {}:{}", ep.bind_ip, ep.rtsp_port);
-            println!("  Video  : {}:{} (UDP)", ep.bind_ip, ep.video_port);
-            println!("  Control: {}:{} (UDP)", ep.bind_ip, ep.control_port);
-            println!("  Audio  : {}:{} (UDP)", ep.bind_ip, ep.audio_port);
+            if json {
+                println!("{}", serde_json::to_string(ep)?);
+            } else {
+                println!("Connected to peer {} via {:?}", ep.peer_id, ep.transport_mode);
+                println!("  HTTP   : {}:{}", ep.bind_ip, ep.http_port);
+                println!("  HTTPS  : {}:{}", ep.bind_ip, ep.https_port);
+                println!("  RTSP   : {}:{}", ep.bind_ip, ep.rtsp_port);
+                println!("  Video  : {}:{} (UDP)", ep.bind_ip, ep.video_port);
+                println!("  Control: {}:{} (UDP)", ep.bind_ip, ep.control_port);
+                println!("  Audio  : {}:{} (UDP)", ep.bind_ip, ep.audio_port);
+            }
+            let _ = std::io::stdout().flush();
 
-            tokio::signal::ctrl_c().await?;
+            if let Some(ref path) = stats_file {
+                let mut tick = tokio::time::interval(Duration::from_secs(1));
+                loop {
+                    tokio::select! {
+                        _ = tokio::signal::ctrl_c() => break,
+                        _ = tick.tick() => {
+                            if let Ok(s) = serde_json::to_string_pretty(&bridge.stats()) {
+                                let _ = std::fs::write(path, s);
+                            }
+                            if bridge.is_closed() {
+                                break;
+                            }
+                        }
+                    }
+                }
+                let _ = std::fs::write(path, serde_json::to_string_pretty(&bridge.stats())?);
+            } else {
+                tokio::signal::ctrl_c().await?;
+            }
             bridge.close().await;
         }
     }

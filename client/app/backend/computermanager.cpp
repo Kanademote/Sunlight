@@ -133,10 +133,17 @@ private:
             // Check if we failed after all retry attempts
             // Note: we don't need to acquire the read lock here,
             // because we're on the writing thread.
-            if (!online && m_Computer->state != NvComputer::CS_OFFLINE) {
-                qInfo() << m_Computer->name << "is now offline";
-                m_Computer->state = NvComputer::CS_OFFLINE;
-                stateChanged = true;
+            if (!online) {
+                if (!m_Computer->sunlightPeerId.isEmpty() && m_Computer->sunlightTunnel.active) {
+                    SunlightNetworkManager::instance()->invalidateTunnel(m_Computer->sunlightPeerId);
+                    QWriteLocker lock(&m_Computer->lock);
+                    m_Computer->sunlightTunnel.active = false;
+                }
+                if (m_Computer->state != NvComputer::CS_OFFLINE) {
+                    qInfo() << m_Computer->name << "is now offline";
+                    m_Computer->state = NvComputer::CS_OFFLINE;
+                    stateChanged = true;
+                }
             }
 
             // Grab the applist if it's empty or it's been long enough that we need to refresh
@@ -217,6 +224,28 @@ ComputerManager::ComputerManager(StreamingPreferences* prefs)
     // while quitting, however this is a one time signal - additional
     // requests would not be aborted and block termination.
     connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, &ComputerManager::handleAboutToQuit);
+
+    connect(SunlightNetworkManager::instance(), &SunlightNetworkManager::tunnelClosed,
+            this, [this](const QString& peerId) {
+        QVector<NvComputer*> affected;
+        {
+            QReadLocker lock(&m_Lock);
+            for (NvComputer* comp : std::as_const(m_KnownHosts)) {
+                if (comp->sunlightPeerId == peerId) {
+                    affected.append(comp);
+                }
+            }
+        }
+        for (NvComputer* comp : affected) {
+            {
+                QWriteLocker lock(&comp->lock);
+                if (comp->sunlightTunnel.active) {
+                    comp->sunlightTunnel.active = false;
+                }
+            }
+            emit computerStateChanged(comp);
+        }
+    });
 }
 
 ComputerManager::~ComputerManager()

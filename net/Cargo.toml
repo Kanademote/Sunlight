@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "GPL-3.0-only"
 
@@ -18,7 +18,7 @@ anyhow = "1.0"
 base64 = "0.22"
 blake2 = "0.10"
 bytes = "1.10"
-clap = { version = "4.5", features = ["derive"] }
+clap = { version = "4.5", features = ["derive", "env"] }
 crypto_box = { version = "0.9", features = ["salsa20"] }
 ed25519-dalek = { version = "2.1", features = ["rand_core"] }
 futures = "0.3"

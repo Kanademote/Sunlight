@@ -4,6 +4,7 @@
 #include <QMutex>
 #include <QObject>
 #include <QTimer>
+#include <memory>
 
 extern "C" {
 #include "sunlight_net.h"
@@ -60,6 +61,7 @@ class SunlightNetworkManager : public QObject
     Q_PROPERTY(QString rendezvousServer READ rendezvousServer WRITE setRendezvousServer NOTIFY configChanged)
     Q_PROPERTY(QString relayServer READ relayServer WRITE setRelayServer NOTIFY configChanged)
     Q_PROPERTY(QString serverPublicKey READ serverPublicKey WRITE setServerPublicKey NOTIFY configChanged)
+    Q_PROPERTY(QString accessToken READ accessToken WRITE setAccessToken NOTIFY configChanged)
     Q_PROPERTY(bool enableUdpP2p READ enableUdpP2p WRITE setEnableUdpP2p NOTIFY configChanged)
     Q_PROPERTY(bool enableTcpP2p READ enableTcpP2p WRITE setEnableTcpP2p NOTIFY configChanged)
     Q_PROPERTY(bool forceRelay READ forceRelay WRITE setForceRelay NOTIFY configChanged)
@@ -91,6 +93,9 @@ public:
     QString serverPublicKey() const { return m_ServerPublicKey; }
     void setServerPublicKey(const QString& key);
 
+    QString accessToken() const { return m_AccessToken; }
+    void setAccessToken(const QString& token);
+
     bool enableUdpP2p() const { return m_EnableUdpP2p; }
     void setEnableUdpP2p(bool enabled);
 
@@ -114,6 +119,7 @@ public:
     // Thread-safe synchronous API for ComputerManager / PcMonitorThread workers
     bool connectPeerBlocking(const QString& peerId, SunlightTunnelEndpoint* outEndpoint, QString* outError = nullptr);
     void disconnectPeer(const QString& peerId);
+    void invalidateTunnel(const QString& peerId);
     SunlightTunnelEndpoint getTunnelForPeer(const QString& peerId) const;
 
 signals:
@@ -121,6 +127,7 @@ signals:
     void configChanged();
     void statusChanged();
     void tunnelStatsUpdated(const QString& peerId, const SunlightTunnelEndpoint& endpoint);
+    void tunnelClosed(const QString& peerId);
 
 private slots:
     void pollRuntimeStatus();
@@ -132,11 +139,12 @@ private:
     QString identityFilePath() const;
 
     mutable QMutex m_FfiMutex;
-    SunlightNetContext* m_Ctx = nullptr;
+    std::shared_ptr<SunlightNetContext> m_Ctx;
 
     QString m_RendezvousServer = QStringLiteral("127.0.0.1:21116");
     QString m_RelayServer;
     QString m_ServerPublicKey;
+    QString m_AccessToken;
     bool m_EnableUdpP2p = true;
     bool m_EnableTcpP2p = true;
     bool m_ForceRelay = false;

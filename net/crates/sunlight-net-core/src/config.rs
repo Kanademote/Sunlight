@@ -86,6 +86,11 @@ impl PeerIdentity {
         let id = Self::generate();
         let text = serde_json::to_string_pretty(&id)?;
         std::fs::write(path, text)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
         Ok(id)
     }
 
@@ -114,6 +119,8 @@ pub struct NetworkConfig {
     pub relay_server: Option<String>,
     #[serde(default)]
     pub server_public_key: Option<String>,
+    #[serde(default)]
+    pub access_token: Option<String>,
     #[serde(default = "default_true")]
     pub enable_udp_p2p: bool,
     #[serde(default = "default_true")]
@@ -148,6 +155,7 @@ impl Default for NetworkConfig {
             nat_test_port: 21115,
             relay_server: None,
             server_public_key: None,
+            access_token: None,
             enable_udp_p2p: true,
             enable_tcp_p2p: true,
             enable_ipv6_p2p: false,
@@ -220,4 +228,5 @@ pub struct TunnelStats {
     pub udp_audio_packets: u64,
     pub udp_control_packets: u64,
     pub dropped_video_packets: u64,
+    pub closed: bool,
 }

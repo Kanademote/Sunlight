@@ -1,10 +1,16 @@
 use crate::hbbr::{build_server_key_exchange, finish_server_key_exchange};
+use crate::{authorize_relay_uuid, AuthorizedRelays, ServerMetrics};
 use anyhow::Result;
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
 use bytes::Bytes;
 use futures::{SinkExt, StreamExt};
 use protobuf::Message;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use sunlight_net_proto::rendezvous::{
@@ -20,6 +26,22 @@ use tracing::{debug, info, warn};
 
 const PEER_TTL: Duration = Duration::from_secs(90);
 
+pub struct HbbsOptions {
+    pub disable_lan_shortcut: bool,
+    pub access_token: Option<String>,
+    pub max_req_per_min: u32,
+    pub max_peers: usize,
+    pub persist_path: Option<PathBuf>,
+    pub authorized_relays: Option<AuthorizedRelays>,
+    pub metrics: Arc<ServerMetrics>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PersistedPeer {
+    uuid_b64: String,
+    pk_b64: String,
+}
+
 #[derive(Clone)]
 struct PeerRecord {
     uuid: Vec<u8>,
@@ -31,6 +53,7 @@ struct PeerRecord {
 
 #[derive(Clone)]
 struct PendingPunch {
+    #[allow(dead_code)]
     target_id: String,
     signed_id_pk: Vec<u8>,
     tx: Arc<Mutex<Option<oneshot::Sender<RendezvousMessage>>>>,
@@ -41,11 +64,103 @@ struct PendingPunch {
 struct HbbsState {
     peers: Arc<Mutex<HashMap<String, PeerRecord>>>,
     pending_punches: Arc<Mutex<HashMap<SocketAddr, PendingPunch>>>,
+    rate_limits: Arc<Mutex<HashMap<IpAddr, (Instant, u32)>>>,
     udp_sock: Arc<UdpSocket>,
     keypair: IdentityKeyPair,
     advertised_relay: String,
     disable_lan_shortcut: bool,
+    access_token: Option<String>,
+    max_req_per_min: u32,
+    max_peers: usize,
+    persist_path: Option<PathBuf>,
+    authorized_relays: Option<AuthorizedRelays>,
+    metrics: Arc<ServerMetrics>,
 }
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+impl HbbsState {
+    fn check_token(&self, provided: &str) -> bool {
+        match &self.access_token {
+            Some(expected) => constant_time_eq(expected.as_bytes(), provided.trim().as_bytes()),
+            None => true,
+        }
+    }
+
+    async fn check_rate_limit(&self, ip: IpAddr) -> bool {
+        if self.max_req_per_min == 0 {
+            return true;
+        }
+        let now = Instant::now();
+        let mut guard = self.rate_limits.lock().await;
+        if guard.len() > 8192 {
+            guard.retain(|_, (start, _)| now.duration_since(*start) < Duration::from_secs(60));
+        }
+        let entry = guard.entry(ip).or_insert((now, 0));
+        if now.duration_since(entry.0) >= Duration::from_secs(60) {
+            *entry = (now, 1);
+            true
+        } else if entry.1 >= self.max_req_per_min {
+            self.metrics
+                .rejected_rate_limit
+                .fetch_add(1, Ordering::Relaxed);
+            false
+        } else {
+            entry.1 += 1;
+            true
+        }
+    }
+
+    async fn authorize_relay(&self, uuid: &str) {
+        if let Some(map) = &self.authorized_relays {
+            if !uuid.trim().is_empty() {
+                authorize_relay_uuid(map, uuid).await;
+            }
+        }
+    }
+
+    async fn persist_peers(&self) {
+        let Some(path) = &self.persist_path else {
+            return;
+        };
+        let snapshot: HashMap<String, PersistedPeer> = {
+            let guard = self.peers.lock().await;
+            self.metrics
+                .registered_peers
+                .store(guard.len(), Ordering::Relaxed);
+            guard
+                .iter()
+                .map(|(id, rec)| {
+                    (
+                        id.clone(),
+                        PersistedPeer {
+                            uuid_b64: B64.encode(&rec.uuid),
+                            pk_b64: B64.encode(&rec.pk),
+                        },
+                    )
+                })
+                .collect()
+        };
+        let path_c = path.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(json) = serde_json::to_vec(&snapshot) {
+                let tmp = path_c.with_extension("json.tmp");
+                if std::fs::write(&tmp, json).is_ok() {
+                    let _ = std::fs::rename(&tmp, &path_c);
+                }
+            }
+        })
+        .await;
+    }
 
 impl HbbsState {
     fn sign_id_pk(&self, id: &str, pk: &[u8]) -> Result<Vec<u8>> {
@@ -101,7 +216,7 @@ pub async fn spawn_hbbs(
     nat_addr: SocketAddr,
     advertised_relay: String,
     keypair: IdentityKeyPair,
-    disable_lan_shortcut: bool,
+    opts: HbbsOptions,
     shutdown: watch::Receiver<bool>,
 ) -> Result<(SocketAddr, SocketAddr, Vec<tokio::task::JoinHandle<()>>)> {
     let udp_sock = Arc::new(UdpSocket::bind(rz_addr).await?);
@@ -120,13 +235,46 @@ pub async fn spawn_hbbs(
         keypair.public_b64
     );
 
+    let mut initial_peers = HashMap::new();
+    if let Some(path) = &opts.persist_path {
+        if let Ok(raw) = std::fs::read(path) {
+            if let Ok(loaded) = serde_json::from_slice::<HashMap<String, PersistedPeer>>(&raw) {
+                let stale = Instant::now() - PEER_TTL * 2;
+                for (id, pp) in loaded {
+                    if let (Ok(uuid), Ok(pk)) = (B64.decode(&pp.uuid_b64), B64.decode(&pp.pk_b64)) {
+                        initial_peers.insert(
+                            id,
+                            PeerRecord {
+                                uuid,
+                                pk,
+                                udp_addr: None,
+                                tcp_tx: None,
+                                last_seen: stale,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }
+    opts.metrics
+        .registered_peers
+        .store(initial_peers.len(), Ordering::Relaxed);
+
     let state = HbbsState {
-        peers: Arc::new(Mutex::new(HashMap::new())),
+        peers: Arc::new(Mutex::new(initial_peers)),
         pending_punches: Arc::new(Mutex::new(HashMap::new())),
+        rate_limits: Arc::new(Mutex::new(HashMap::new())),
         udp_sock: udp_sock.clone(),
         keypair,
         advertised_relay,
-        disable_lan_shortcut,
+        disable_lan_shortcut: opts.disable_lan_shortcut,
+        access_token: opts.access_token,
+        max_req_per_min: opts.max_req_per_min,
+        max_peers: opts.max_peers,
+        persist_path: opts.persist_path,
+        authorized_relays: opts.authorized_relays,
+        metrics: opts.metrics,
     };
 
     let mut handles = Vec::new();
@@ -146,11 +294,19 @@ pub async fn spawn_hbbs(
                     _ = gc.tick() => {
                         let now = Instant::now();
                         state.pending_punches.lock().await.retain(|_, p| now.duration_since(p.created_at) < Duration::from_secs(30));
-                        state.peers.lock().await.retain(|_, p| now.duration_since(p.last_seen) < PEER_TTL * 2);
+                        state.rate_limits.lock().await.retain(|_, (start, _)| now.duration_since(*start) < Duration::from_secs(60));
+                        let mut peers_guard = state.peers.lock().await;
+                        if peers_guard.len() > state.max_peers {
+                            peers_guard.retain(|_, p| now.duration_since(p.last_seen) < PEER_TTL * 2);
+                        }
+                        state.metrics.registered_peers.store(peers_guard.len(), Ordering::Relaxed);
                     }
                     res = state.udp_sock.recv_from(&mut buf) => {
                         match res {
                             Ok((n, src)) => {
+                                if !state.check_rate_limit(src.ip()).await {
+                                    continue;
+                                }
                                 if let Ok(msg) = RendezvousMessage::parse_from_bytes(&buf[..n]) {
                                     let st = state.clone();
                                     tokio::spawn(async move {
@@ -184,6 +340,9 @@ pub async fn spawn_hbbs(
                     res = tcp_rz_listener.accept() => {
                         match res {
                             Ok((stream, src)) => {
+                                if !state.check_rate_limit(src.ip()).await {
+                                    continue;
+                                }
                                 let st = state.clone();
                                 tokio::spawn(async move {
                                     if let Err(e) = handle_tcp_conn(&st, stream, src).await {
@@ -268,25 +427,36 @@ async fn handle_udp_message(
         Some(rendezvous_message::Union::RegisterPk(rpk)) => {
             let res = {
                 let mut peers = state.peers.lock().await;
-                match peers.get_mut(&rpk.id) {
-                    Some(existing) if !existing.uuid.is_empty() && existing.uuid != rpk.uuid => {
-                        register_pk_response::Result::UUID_MISMATCH
-                    }
-                    _ => {
-                        peers.insert(
-                            rpk.id.clone(),
-                            PeerRecord {
-                                uuid: rpk.uuid.to_vec(),
-                                pk: rpk.pk.to_vec(),
-                                udp_addr: Some(src),
-                                tcp_tx: None,
-                                last_seen: Instant::now(),
-                            },
-                        );
-                        register_pk_response::Result::OK
+                if !peers.contains_key(&rpk.id) && peers.len() >= state.max_peers {
+                    register_pk_response::Result::TOO_FREQUENT
+                } else {
+                    match peers.get_mut(&rpk.id) {
+                        Some(existing) if !existing.uuid.is_empty() && existing.uuid != rpk.uuid => {
+                            register_pk_response::Result::UUID_MISMATCH
+                        }
+                        _ => {
+                            peers.insert(
+                                rpk.id.clone(),
+                                PeerRecord {
+                                    uuid: rpk.uuid.to_vec(),
+                                    pk: rpk.pk.to_vec(),
+                                    udp_addr: Some(src),
+                                    tcp_tx: None,
+                                    last_seen: Instant::now(),
+                                },
+                            );
+                            state
+                                .metrics
+                                .registered_peers
+                                .store(peers.len(), Ordering::Relaxed);
+                            register_pk_response::Result::OK
+                        }
                     }
                 }
             };
+            if res == register_pk_response::Result::OK {
+                state.persist_peers().await;
+            }
             let mut out = RendezvousMessage::new();
             out.set_register_pk_response(RegisterPkResponse {
                 result: res.into(),
@@ -488,6 +658,16 @@ async fn process_tcp_msg(
             }
         }
         Some(rendezvous_message::Union::PunchHoleRequest(phr)) => {
+            if !state.check_token(&phr.token) {
+                state.metrics.rejected_auth.fetch_add(1, Ordering::Relaxed);
+                let mut out = RendezvousMessage::new();
+                out.set_punch_hole_response(PunchHoleResponse {
+                    other_failure: "unauthorized: invalid access token".to_owned(),
+                    ..Default::default()
+                });
+                send_tcp_msg(framed, cipher, &out).await?;
+                return Ok(());
+            }
             let target_rec = {
                 let peers = state.peers.lock().await;
                 peers.get(&phr.id).cloned()
@@ -629,6 +809,16 @@ async fn process_tcp_msg(
             state.resolve_pending(req_addr, resp).await;
         }
         Some(rendezvous_message::Union::RequestRelay(rr)) => {
+            if !state.check_token(&rr.token) {
+                state.metrics.rejected_auth.fetch_add(1, Ordering::Relaxed);
+                let mut out = RendezvousMessage::new();
+                out.set_relay_response(RelayResponse {
+                    refuse_reason: "unauthorized: invalid access token".to_owned(),
+                    ..Default::default()
+                });
+                send_tcp_msg(framed, cipher, &out).await?;
+                return Ok(());
+            }
             let target_rec = state.peers.lock().await.get(&rr.id).cloned();
             let Some(rec) = target_rec else {
                 let mut out = RendezvousMessage::new();
@@ -639,6 +829,7 @@ async fn process_tcp_msg(
                 send_tcp_msg(framed, cipher, &out).await?;
                 return Ok(());
             };
+            state.authorize_relay(&rr.uuid).await;
             let signed_pk = state.sign_id_pk(&rr.id, &rec.pk)?;
             let (tx, rx) = oneshot::channel();
             {
@@ -681,6 +872,7 @@ async fn process_tcp_msg(
             }
         }
         Some(rendezvous_message::Union::RelayResponse(mut rr)) => {
+            state.authorize_relay(&rr.uuid).await;
             let req_addr = AddrMangle::decode(&rr.socket_addr);
             let signed_pk = state
                 .pending_punches

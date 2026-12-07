@@ -516,6 +516,15 @@ bool NvComputer::updateAppList(QVector<NvApp> newAppList) {
 QVector<NvAddress> NvComputer::uniqueAddresses() const
 {
     QReadLocker readLocker(&lock);
+
+    if (!sunlightPeerId.isEmpty()) {
+        QVector<NvAddress> tunnelAddresses;
+        if (sunlightTunnel.active && sunlightTunnel.httpPort != 0) {
+            tunnelAddresses.append(NvAddress(sunlightTunnel.bindIp, sunlightTunnel.httpPort));
+        }
+        return tunnelAddresses;
+    }
+
     QVector<NvAddress> uniqueAddressList;
 
     // Start with addresses correctly ordered

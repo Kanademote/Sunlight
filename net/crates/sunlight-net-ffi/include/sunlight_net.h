@@ -19,6 +19,7 @@ typedef struct SunlightNetContext SunlightNetContext;
  *   "nat_test_port": 21115,
  *   "relay_server": "host:21117",
  *   "server_public_key": "...",
+ *   "access_token": "...",
  *   "enable_udp_p2p": true,
  *   "enable_tcp_p2p": true,
  *   "enable_ipv6_p2p": false,

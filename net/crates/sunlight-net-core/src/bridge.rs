@@ -29,7 +29,7 @@ async fn pump_tcp_bidirectional(
     let (mut rd, mut wr) = stream.into_split();
 
     let read_task = tokio::spawn(async move {
-        let mut buf = vec![0u8; 32 * 1024];
+        let mut buf = vec![0u8; 8 * 1024];
         loop {
             match rd.read(&mut buf).await {
                 Ok(0) | Err(_) => break,
@@ -48,6 +48,10 @@ async fn pump_tcp_bidirectional(
 
     let write_task = tokio::spawn(async move {
         while let Some(chunk) = rx_from_peer.recv().await {
+            if chunk.is_empty() {
+                let _ = wr.shutdown().await;
+                break;
+            }
             if wr.write_all(&chunk).await.is_err() {
                 break;
             }
@@ -106,7 +110,13 @@ pub fn spawn_host_bridge(runner: PeerSessionRunner, cfg: HostBridgeConfig) -> Pe
                         Ok((n, _src)) => {
                             h.try_send_udp(chan, Bytes::copy_from_slice(&buf[..n]));
                         }
-                        Err(_) => break,
+                        Err(e) => {
+                            debug!("HostBridge UDP recv error on {chan:?}: {e}");
+                            if h.is_closed() {
+                                break;
+                            }
+                            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+                        }
                     }
                 }
             });
@@ -167,6 +177,10 @@ pub struct ClientBridge {
 impl ClientBridge {
     pub fn stats(&self) -> TunnelStats {
         self.handle.stats(self.endpoints.tunnel_id)
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.handle.is_closed()
     }
 
     pub async fn close(self) {

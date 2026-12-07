@@ -14,6 +14,10 @@ class SunlightHostManager : public QObject
     Q_PROPERTY(bool hostInstalled READ hostInstalled NOTIFY statusChanged)
     Q_PROPERTY(bool hostRunning READ hostRunning NOTIFY statusChanged)
     Q_PROPERTY(QString hostStateText READ hostStateText NOTIFY statusChanged)
+    Q_PROPERTY(bool elevatedServiceAvailable READ elevatedServiceAvailable NOTIFY configChanged)
+    Q_PROPERTY(bool useSystemService READ useSystemService WRITE setUseSystemService NOTIFY configChanged)
+    Q_PROPERTY(bool serviceInstalled READ serviceInstalled NOTIFY statusChanged)
+    Q_PROPERTY(bool serviceRunning READ serviceRunning NOTIFY statusChanged)
     Q_PROPERTY(QString hostBinaryPath READ hostBinaryPath WRITE setHostBinaryPath NOTIFY configChanged)
     Q_PROPERTY(int hostBasePort READ hostBasePort WRITE setHostBasePort NOTIFY configChanged)
     Q_PROPERTY(bool autoStartHost READ autoStartHost WRITE setAutoStartHost NOTIFY configChanged)
@@ -33,6 +37,11 @@ public:
     bool hostInstalled() const;
     bool hostRunning() const;
     QString hostStateText() const;
+    bool elevatedServiceAvailable() const;
+    bool useSystemService() const;
+    void setUseSystemService(bool enabled);
+    bool serviceInstalled() const { return m_ServiceInstalled; }
+    bool serviceRunning() const { return m_ServiceRunning; }
     QString hostBinaryPath() const;
     void setHostBinaryPath(const QString& path);
 
@@ -52,6 +61,8 @@ public:
     Q_INVOKABLE void startHost();
     Q_INVOKABLE void stopHost();
     Q_INVOKABLE void restartHost();
+    Q_INVOKABLE void installSystemService();
+    Q_INVOKABLE void uninstallSystemService();
     Q_INVOKABLE void refreshStatus();
     Q_INVOKABLE void submitPin(const QString& pin, const QString& pairingId, const QString& clientName = QString());
     Q_INVOKABLE void unpairClient(const QString& uuid);
@@ -72,6 +83,9 @@ private slots:
 
 private:
     QString detectHostBinary() const;
+    QString detectServiceBinary() const;
+    void refreshServiceState();
+    bool runServiceHelper(const QStringList& args, bool requireAdmin, QString* outError = nullptr);
     QString dataDirPath() const;
     QString configFilePath() const;
     QString ensureApiPassword();
@@ -82,8 +96,12 @@ private:
 
     QString m_CustomBinaryPath;
     QString m_ResolvedBinaryPath;
+    QString m_ServiceBinaryPath;
     int m_BasePort = 47989;
     bool m_AutoStart = false;
+    bool m_UseSystemService = false;
+    bool m_ServiceInstalled = false;
+    bool m_ServiceRunning = false;
     QString m_ApiUser = QStringLiteral("sunlight");
     QString m_ApiPassword;
     bool m_CredsProvisioned = false;

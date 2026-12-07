@@ -258,6 +258,35 @@ jobs:
       - name: Setup sccache for MSVC C++17 compilation
         uses: mozilla-actions/sccache-action@v0.0.9
 
+      - name: QML Type Resolution Check (qmllint)
+        shell: pwsh
+        run: |
+          $qmllint = Join-Path $env:QT_ROOT_DIR "bin/qmllint.exe"
+          $qmlFiles = Get-ChildItem -Path client/app/gui -Filter *.qml -Recurse | ForEach-Object { $_.FullName }
+          $cppText = Get-ChildItem -Path client/app -Include *.cpp,*.h -Recurse | Get-Content -Raw
+          $regMatches = [regex]::Matches($cppText, 'qmlRegister(?:Singleton|Uncreatable)?Type<([A-Za-z_]+)>\("([A-Za-z_.]+)",\s*(\d+)')
+          $exemptTypes = @{}
+          foreach ($m in $regMatches) {
+            $exemptTypes[$m.Groups[1].Value] = @{ Uri = $m.Groups[2].Value; Major = $m.Groups[3].Value }
+          }
+          Write-Host "Checking $($qmlFiles.Count) QML files ($($exemptTypes.Count) registered C++ types)..."
+          $raw = & $qmllint -I client/app/gui @qmlFiles 2>&1 | Out-String
+          $bad = @()
+          foreach ($line in ($raw -split "`r?`n")) {
+            if ($line -match 'was not found|is not a type') {
+              $typeMatch = [regex]::Match($line, ':\s+([A-Za-z_]+)\s+(was not found|is not a type)')
+              $typeName = if ($typeMatch.Success) { $typeMatch.Groups[1].Value } else { "" }
+              if (-not ($typeName -and $exemptTypes.ContainsKey($typeName))) {
+                $bad += $line
+              }
+            }
+          }
+          if ($bad.Count -gt 0) {
+            $bad | ForEach-Object { Write-Error $_ }
+            throw "qmllint type resolution failed"
+          }
+          Write-Host "qmllint type resolution check passed."
+
       - name: Configure & Compile Sunlight.exe (with sccache + jom)
         env:
           SCCACHE_GHA_ENABLED: "true"
@@ -283,13 +312,15 @@ jobs:
         shell: pwsh
         run: |
           $dist = "dist/Sunlight-Windows-x64"
-          New-Item -ItemType Directory -Force -Path $dist, "$dist/host" | Out-Null
+          New-Item -ItemType Directory -Force -Path $dist, "$dist/host", "$dist/scripts" | Out-Null
 
           Copy-Item client/build-win-x64-release/app/release/Sunlight.exe $dist/
           Copy-Item client/build-win-x64-release/AntiHooking/release/AntiHooking.dll $dist/
           Copy-Item client/build-win-x64-release/clipboard-helper/release/moonlight-clipboard-helper.exe $dist/
+          Copy-Item client/build-win-x64-release/sunlight-host-svc/release/sunlight-host-svc.exe "$dist/host/"
           Copy-Item client/app/SDL_GameControllerDB/gamecontrollerdb.txt $dist/
           Copy-Item client/libs/windows/lib/x64/*.dll $dist/
+          Copy-Item scripts/install-host-service.ps1, scripts/uninstall-host-service.ps1, scripts/start-sunlight-server.ps1 "$dist/scripts/"
 
           Copy-Item ci-artifacts/sunlight-net-win-x64/sunlight_net_ffi.dll $dist/
           Copy-Item ci-artifacts/sunlight-net-win-x64/sunlight-server.exe $dist/
@@ -319,9 +350,24 @@ jobs:
           & "$dist/host/sunshine.exe" --help
           if ($LASTEXITCODE -ne 0) { throw "host/sunshine.exe --help failed ($LASTEXITCODE)" }
 
+          & "$dist/host/sunlight-host-svc.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw "host/sunlight-host-svc.exe --help failed ($LASTEXITCODE)" }
+
+          & "$dist/host/sunlight-host-svc.exe" --status
+          if ($LASTEXITCODE -ne 0) { throw "host/sunlight-host-svc.exe --status failed ($LASTEXITCODE)" }
+
+          Compress-Archive -Path "$dist\*" -DestinationPath "dist/Sunlight-v0.2.0-Windows-x64.zip" -Force
+
       - name: Upload unified Sunlight-Windows-x64 bundle
         uses: actions/upload-artifact@v4
         with:
           name: Sunlight-Windows-x64
           path: dist/Sunlight-Windows-x64/
+          if-no-files-found: error
+
+      - name: Upload Sunlight portable ZIP package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sunlight-v0.2.0-Windows-x64-zip
+          path: dist/Sunlight-v0.2.0-Windows-x64.zip
           if-no-files-found: error

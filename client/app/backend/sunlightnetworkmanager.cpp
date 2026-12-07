@@ -1,5 +1,6 @@
 #include "sunlightnetworkmanager.h"
 #include "sunlighthostmanager.h"
+#include "dpapisecret.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -50,10 +51,11 @@ SunlightNetworkManager::SunlightNetworkManager(QObject* parent)
 
 SunlightNetworkManager::~SunlightNetworkManager()
 {
-    QMutexLocker locker(&m_FfiMutex);
-    if (m_Ctx) {
-        sunlight_net_destroy(m_Ctx);
-        m_Ctx = nullptr;
+    std::shared_ptr<SunlightNetContext> oldCtx;
+    {
+        QMutexLocker locker(&m_FfiMutex);
+        m_ActiveTunnels.clear();
+        oldCtx = std::move(m_Ctx);
     }
 }
 
@@ -74,6 +76,11 @@ void SunlightNetworkManager::loadSettings()
     m_RendezvousServer = settings.value("rendezvousServer", QStringLiteral("127.0.0.1:21116")).toString();
     m_RelayServer = settings.value("relayServer").toString();
     m_ServerPublicKey = settings.value("serverPublicKey").toString();
+    bool legacyToken = false;
+    m_AccessToken = SunlightSecret::unprotectSecret(settings.value("accessToken").toString(), &legacyToken);
+    if (legacyToken && !m_AccessToken.isEmpty()) {
+        settings.setValue("accessToken", SunlightSecret::protectSecret(m_AccessToken));
+    }
     m_EnableUdpP2p = settings.value("enableUdpP2p", true).toBool();
     m_EnableTcpP2p = settings.value("enableTcpP2p", true).toBool();
     m_ForceRelay = settings.value("forceRelay", false).toBool();
@@ -89,6 +96,7 @@ void SunlightNetworkManager::saveSettings()
     settings.setValue("rendezvousServer", m_RendezvousServer);
     settings.setValue("relayServer", m_RelayServer);
     settings.setValue("serverPublicKey", m_ServerPublicKey);
+    settings.setValue("accessToken", SunlightSecret::protectSecret(m_AccessToken));
     settings.setValue("enableUdpP2p", m_EnableUdpP2p);
     settings.setValue("enableTcpP2p", m_EnableTcpP2p);
     settings.setValue("forceRelay", m_ForceRelay);
@@ -109,6 +117,9 @@ void SunlightNetworkManager::recreateContext()
     if (!m_ServerPublicKey.trimmed().isEmpty()) {
         cfg.insert(QStringLiteral("server_public_key"), m_ServerPublicKey.trimmed());
     }
+    if (!m_AccessToken.trimmed().isEmpty()) {
+        cfg.insert(QStringLiteral("access_token"), m_AccessToken.trimmed());
+    }
     cfg.insert(QStringLiteral("enable_udp_p2p"), m_EnableUdpP2p);
     cfg.insert(QStringLiteral("enable_tcp_p2p"), m_EnableTcpP2p);
     cfg.insert(QStringLiteral("force_relay"), m_ForceRelay);
@@ -116,32 +127,40 @@ void SunlightNetworkManager::recreateContext()
 
     const QByteArray cfgBytes = QJsonDocument(cfg).toJson(QJsonDocument::Compact);
 
-    QMutexLocker locker(&m_FfiMutex);
-    m_ActiveTunnels.clear();
-    if (m_Ctx) {
-        sunlight_net_destroy(m_Ctx);
-        m_Ctx = nullptr;
-    }
+    std::shared_ptr<SunlightNetContext> oldCtx;
+    QStringList closedPeers;
+    {
+        QMutexLocker locker(&m_FfiMutex);
+        closedPeers = m_ActiveTunnels.keys();
+        m_ActiveTunnels.clear();
+        oldCtx = std::move(m_Ctx);
 
-    m_Ctx = sunlight_net_create(cfgBytes.constData());
-    if (!m_Ctx) {
-        m_LastError = tr("Failed to initialize sunlight_net runtime");
-        return;
+        SunlightNetContext* rawCtx = sunlight_net_create(cfgBytes.constData());
+        if (!rawCtx) {
+            m_LastError = tr("Failed to initialize sunlight_net runtime");
+        } else {
+            m_Ctx = std::shared_ptr<SunlightNetContext>(rawCtx, [](SunlightNetContext* p) {
+                if (p) {
+                    sunlight_net_destroy(p);
+                }
+            });
+            char buf[4096];
+            if (sunlight_net_get_identity(m_Ctx.get(), buf, sizeof(buf)) == 0) {
+                const QJsonObject idObj = QJsonDocument::fromJson(QByteArray(buf)).object();
+                m_PeerIdRaw = idObj.value(QStringLiteral("id")).toString();
+                m_PeerIdFormatted = idObj.value(QStringLiteral("formatted_id")).toString();
+                m_PublicKey = idObj.value(QStringLiteral("public_key")).toString();
+            }
+            m_LastError.clear();
+        }
+        m_HostPublished = false;
+        m_RendezvousConnected = false;
+        m_IncomingPeerCount = 0;
     }
-
-    char buf[4096];
-    if (sunlight_net_get_identity(m_Ctx, buf, sizeof(buf)) == 0) {
-        const QJsonObject idObj = QJsonDocument::fromJson(QByteArray(buf)).object();
-        m_PeerIdRaw = idObj.value(QStringLiteral("id")).toString();
-        m_PeerIdFormatted = idObj.value(QStringLiteral("formatted_id")).toString();
-        m_PublicKey = idObj.value(QStringLiteral("public_key")).toString();
+    // Destruction of oldCtx happens cleanly outside m_FfiMutex
+    for (const QString& peer : closedPeers) {
+        emit tunnelClosed(peer);
     }
-    m_HostPublished = false;
-    m_RendezvousConnected = false;
-    m_IncomingPeerCount = 0;
-    m_LastError.clear();
-
-    locker.unlock();
     emit identityChanged();
     emit statusChanged();
 }
@@ -169,6 +188,15 @@ void SunlightNetworkManager::setServerPublicKey(const QString& key)
     QString trimmed = key.trimmed();
     if (m_ServerPublicKey == trimmed) return;
     m_ServerPublicKey = trimmed;
+    saveSettings();
+    emit configChanged();
+}
+
+void SunlightNetworkManager::setAccessToken(const QString& token)
+{
+    QString trimmed = token.trimmed();
+    if (m_AccessToken == trimmed) return;
+    m_AccessToken = trimmed;
     saveSettings();
     emit configChanged();
 }
@@ -234,16 +262,18 @@ void SunlightNetworkManager::probeNatAsync()
     QThreadPool::globalInstance()->start([this]() {
         QString nat = QStringLiteral("unknown");
         QString err;
+        std::shared_ptr<SunlightNetContext> ctx;
         {
             QMutexLocker locker(&m_FfiMutex);
-            if (m_Ctx) {
-                char buf[1024];
-                if (sunlight_net_probe_nat(m_Ctx, buf, sizeof(buf)) == 0) {
-                    const QJsonObject obj = QJsonDocument::fromJson(QByteArray(buf)).object();
-                    nat = obj.value(QStringLiteral("nat_type")).toString(QStringLiteral("unknown"));
-                } else {
-                    err = QString::fromUtf8(sunlight_net_last_error(m_Ctx));
-                }
+            ctx = m_Ctx;
+        }
+        if (ctx) {
+            char buf[1024];
+            if (sunlight_net_probe_nat(ctx.get(), buf, sizeof(buf)) == 0) {
+                const QJsonObject obj = QJsonDocument::fromJson(QByteArray(buf)).object();
+                nat = obj.value(QStringLiteral("nat_type")).toString(QStringLiteral("unknown"));
+            } else {
+                err = QString::fromUtf8(sunlight_net_last_error(ctx.get()));
             }
         }
         QMetaObject::invokeMethod(this, [this, nat, err]() {
@@ -267,12 +297,12 @@ void SunlightNetworkManager::startHostPublishing()
     if (!m_Ctx) {
         return;
     }
-    if (sunlight_net_host_start(m_Ctx, bytes.constData()) == 0) {
+    if (sunlight_net_host_start(m_Ctx.get(), bytes.constData()) == 0) {
         m_HostPublished = true;
         m_LastError.clear();
     } else {
         m_HostPublished = false;
-        m_LastError = QString::fromUtf8(sunlight_net_last_error(m_Ctx));
+        m_LastError = QString::fromUtf8(sunlight_net_last_error(m_Ctx.get()));
     }
     locker.unlock();
     emit statusChanged();
@@ -282,7 +312,7 @@ void SunlightNetworkManager::stopHostPublishing()
 {
     QMutexLocker locker(&m_FfiMutex);
     if (m_Ctx) {
-        sunlight_net_host_stop(m_Ctx);
+        sunlight_net_host_stop(m_Ctx.get());
     }
     m_HostPublished = false;
     m_RendezvousConnected = false;
@@ -302,9 +332,12 @@ bool SunlightNetworkManager::connectPeerBlocking(const QString& peerId, Sunlight
     QJsonObject req;
     req.insert(QStringLiteral("peer_id"), norm);
     req.insert(QStringLiteral("ephemeral"), true);
+    if (!m_AccessToken.trimmed().isEmpty()) {
+        req.insert(QStringLiteral("token"), m_AccessToken.trimmed());
+    }
     const QByteArray reqBytes = QJsonDocument(req).toJson(QJsonDocument::Compact);
 
-    SunlightNetContext* ctx = nullptr;
+    std::shared_ptr<SunlightNetContext> ctx;
     {
         QMutexLocker locker(&m_FfiMutex);
         if (m_ActiveTunnels.contains(norm) && m_ActiveTunnels[norm].active) {
@@ -318,12 +351,10 @@ bool SunlightNetworkManager::connectPeerBlocking(const QString& peerId, Sunlight
         return false;
     }
 
-    // Call FFI without holding m_FfiMutex across network dial so status/host ops don't block;
-    // SunlightNetContext itself is internally thread-safe on the Rust side.
     char buf[4096];
-    const int rc = sunlight_net_client_connect(ctx, reqBytes.constData(), buf, sizeof(buf));
+    const int rc = sunlight_net_client_connect(ctx.get(), reqBytes.constData(), buf, sizeof(buf));
     if (rc != 0) {
-        const QString err = QString::fromUtf8(sunlight_net_last_error(ctx));
+        const QString err = QString::fromUtf8(sunlight_net_last_error(ctx.get()));
         if (outError) *outError = err;
         QMetaObject::invokeMethod(this, [this, err]() {
             m_LastError = err;
@@ -349,6 +380,14 @@ bool SunlightNetworkManager::connectPeerBlocking(const QString& peerId, Sunlight
 
     {
         QMutexLocker locker(&m_FfiMutex);
+        if (ctx != m_Ctx) {
+            locker.unlock();
+            if (ep.tunnelId != 0) {
+                sunlight_net_client_disconnect(ctx.get(), ep.tunnelId);
+            }
+            if (outError) *outError = tr("Network configuration changed during connection");
+            return false;
+        }
         m_ActiveTunnels.insert(norm, ep);
     }
     if (outEndpoint) {
@@ -361,7 +400,7 @@ void SunlightNetworkManager::disconnectPeer(const QString& peerId)
 {
     const QString norm = normalizePeerId(peerId);
     SunlightTunnelEndpoint removed;
-    SunlightNetContext* ctx = nullptr;
+    std::shared_ptr<SunlightNetContext> ctx;
     {
         QMutexLocker locker(&m_FfiMutex);
         if (!m_ActiveTunnels.contains(norm)) {
@@ -371,8 +410,27 @@ void SunlightNetworkManager::disconnectPeer(const QString& peerId)
         ctx = m_Ctx;
     }
     if (ctx && removed.tunnelId != 0) {
-        sunlight_net_client_disconnect(ctx, removed.tunnelId);
+        sunlight_net_client_disconnect(ctx.get(), removed.tunnelId);
     }
+}
+
+void SunlightNetworkManager::invalidateTunnel(const QString& peerId)
+{
+    const QString norm = normalizePeerId(peerId);
+    SunlightTunnelEndpoint removed;
+    std::shared_ptr<SunlightNetContext> ctx;
+    {
+        QMutexLocker locker(&m_FfiMutex);
+        if (!m_ActiveTunnels.contains(norm)) {
+            return;
+        }
+        removed = m_ActiveTunnels.take(norm);
+        ctx = m_Ctx;
+    }
+    if (ctx && removed.tunnelId != 0) {
+        sunlight_net_client_disconnect(ctx.get(), removed.tunnelId);
+    }
+    emit tunnelClosed(norm);
 }
 
 SunlightTunnelEndpoint SunlightNetworkManager::getTunnelForPeer(const QString& peerId) const
@@ -384,43 +442,70 @@ SunlightTunnelEndpoint SunlightNetworkManager::getTunnelForPeer(const QString& p
 
 void SunlightNetworkManager::pollRuntimeStatus()
 {
-    QMutexLocker locker(&m_FfiMutex);
-    if (!m_Ctx) {
-        return;
-    }
+    QStringList closedPeers;
+    std::shared_ptr<SunlightNetContext> ctx;
+    bool statusChangedFlag = false;
+    QList<QPair<QString, SunlightTunnelEndpoint>> updatedTunnels;
 
-    char buf[2048];
-    if (sunlight_net_host_status(m_Ctx, buf, sizeof(buf)) == 0) {
-        const QJsonObject st = QJsonDocument::fromJson(QByteArray(buf)).object();
-        const bool running = st.value(QStringLiteral("running")).toBool(false);
-        const bool rz = st.value(QStringLiteral("rendezvous_connected")).toBool(false);
-        const QString nat = st.value(QStringLiteral("nat_type")).toString(QStringLiteral("unknown"));
-        const int peers = st.value(QStringLiteral("active_peers")).toInt(0);
-
-        const bool changed = (running != m_HostPublished) ||
-                             (rz != m_RendezvousConnected) ||
-                             (nat != m_NatType && nat != QStringLiteral("unknown")) ||
-                             (peers != m_IncomingPeerCount);
-        m_HostPublished = running;
-        m_RendezvousConnected = rz;
-        if (nat != QStringLiteral("unknown")) {
-            m_NatType = nat;
+    {
+        QMutexLocker locker(&m_FfiMutex);
+        if (!m_Ctx) {
+            return;
         }
-        m_IncomingPeerCount = peers;
-        if (changed) {
-            emit statusChanged();
-        }
-    }
+        ctx = m_Ctx;
 
-    const QList<QString> keys = m_ActiveTunnels.keys();
-    for (const QString& k : keys) {
-        SunlightTunnelEndpoint& ep = m_ActiveTunnels[k];
-        if (ep.tunnelId == 0) continue;
-        if (sunlight_net_client_stats(m_Ctx, ep.tunnelId, buf, sizeof(buf)) == 0) {
+        char buf[2048];
+        if (sunlight_net_host_status(ctx.get(), buf, sizeof(buf)) == 0) {
             const QJsonObject st = QJsonDocument::fromJson(QByteArray(buf)).object();
-            ep.rttMs = st.value(QStringLiteral("rtt_ms")).toInt(ep.rttMs);
-            ep.transportMode = st.value(QStringLiteral("transport_mode")).toString(ep.transportMode);
-            emit tunnelStatsUpdated(k, ep);
+            const bool running = st.value(QStringLiteral("running")).toBool(false);
+            const bool rz = st.value(QStringLiteral("rendezvous_connected")).toBool(false);
+            const QString nat = st.value(QStringLiteral("nat_type")).toString(QStringLiteral("unknown"));
+            const int peers = st.value(QStringLiteral("active_peers")).toInt(0);
+
+            statusChangedFlag = (running != m_HostPublished) ||
+                                (rz != m_RendezvousConnected) ||
+                                (nat != m_NatType && nat != QStringLiteral("unknown")) ||
+                                (peers != m_IncomingPeerCount);
+            m_HostPublished = running;
+            m_RendezvousConnected = rz;
+            if (nat != QStringLiteral("unknown")) {
+                m_NatType = nat;
+            }
+            m_IncomingPeerCount = peers;
         }
+
+        const QList<QString> keys = m_ActiveTunnels.keys();
+        for (const QString& k : keys) {
+            SunlightTunnelEndpoint ep = m_ActiveTunnels.value(k);
+            if (ep.tunnelId == 0) {
+                continue;
+            }
+            if (sunlight_net_client_stats(ctx.get(), ep.tunnelId, buf, sizeof(buf)) == 0) {
+                const QJsonObject st = QJsonDocument::fromJson(QByteArray(buf)).object();
+                if (st.value(QStringLiteral("closed")).toBool(false)) {
+                    m_ActiveTunnels.remove(k);
+                    closedPeers.append(k);
+                    sunlight_net_client_disconnect(ctx.get(), ep.tunnelId);
+                } else {
+                    ep.rttMs = st.value(QStringLiteral("rtt_ms")).toInt(ep.rttMs);
+                    ep.transportMode = st.value(QStringLiteral("transport_mode")).toString(ep.transportMode);
+                    m_ActiveTunnels[k] = ep;
+                    updatedTunnels.append(qMakePair(k, ep));
+                }
+            } else {
+                m_ActiveTunnels.remove(k);
+                closedPeers.append(k);
+            }
+        }
+    }
+
+    if (statusChangedFlag) {
+        emit statusChanged();
+    }
+    for (const auto& pair : updatedTunnels) {
+        emit tunnelStatsUpdated(pair.first, pair.second);
+    }
+    for (const QString& k : closedPeers) {
+        emit tunnelClosed(k);
     }
 }

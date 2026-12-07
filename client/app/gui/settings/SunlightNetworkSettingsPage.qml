@@ -73,6 +73,21 @@ Column {
             }
         }
 
+        SettingsRow {
+            title: qsTr("Server Access Token")
+            searchKeywords: "access token auth security"
+            description: qsTr("Shared secret required when your sunlight-server enables --access-token authentication.")
+
+            HardTextField {
+                id: tokenField
+                text: SunlightNetworkManager.accessToken
+                echoMode: TextInput.Password
+                placeholderText: qsTr("Optional access token")
+                Layout.preferredWidth: 280
+                onEditingFinished: SunlightNetworkManager.accessToken = text
+            }
+        }
+
         ToggleRow {
             title: qsTr("Enable P2P UDP Hole Punching (Dual-Plane)")
             searchKeywords: "p2p udp dual plane hole punch"
@@ -135,6 +150,7 @@ Column {
                         SunlightNetworkManager.rendezvousServer = rzField.text
                         SunlightNetworkManager.relayServer = relayField.text
                         SunlightNetworkManager.serverPublicKey = keyField.text
+                        SunlightNetworkManager.accessToken = tokenField.text
                         var d = parseInt(delayField.text)
                         if (!isNaN(d)) {
                             SunlightNetworkManager.relayFallbackDelayMs = d

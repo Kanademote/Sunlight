@@ -114,6 +114,33 @@ FocusScope {
                 }
 
                 SettingsRow {
+                    applicable: SunlightHostManager.elevatedServiceAvailable
+                    title: qsTr("Privilege & Session Mode")
+                    description: SunlightHostManager.serviceInstalled
+                                 ? (SunlightHostManager.serviceRunning
+                                    ? qsTr("Running as elevated SYSTEM Service (UAC & Lock-Screen capture enabled).")
+                                    : qsTr("SunlightHostService is installed (currently stopped)."))
+                                 : qsTr("Running in standard User Mode. Install SYSTEM Service to capture UAC prompts, lock screen, and admin games.")
+
+                    RowLayout {
+                        spacing: Theme.spaceSm
+
+                        HardButton {
+                            visible: !SunlightHostManager.serviceInstalled
+                            primary: true
+                            text: qsTr("Install Elevated Service")
+                            onClicked: SunlightHostManager.installSystemService()
+                        }
+
+                        HardButton {
+                            visible: SunlightHostManager.serviceInstalled
+                            text: qsTr("Uninstall Service")
+                            onClicked: SunlightHostManager.uninstallSystemService()
+                        }
+                    }
+                }
+
+                SettingsRow {
                     applicable: SunlightHostManager.lastError !== ""
                     title: qsTr("Last Host Error")
                     description: SunlightHostManager.lastError
