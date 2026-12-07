@@ -23,6 +23,7 @@ pub use sunlight_net_proto::check_relay_uuid;
 
 struct WaitingLeg {
     stream: TcpStream,
+    leftover: BytesMut,
     peer_addr: SocketAddr,
     created_at: Instant,
 }
@@ -108,8 +109,11 @@ async fn handle_relay_conn(
 
     if let Some(mut other) = partner {
         debug!("hbbr pairing uuid={uuid} ({} <-> {peer_addr})", other.peer_addr);
+        use tokio::io::AsyncWriteExt;
+        if !other.leftover.is_empty() {
+            stream.write_all(&other.leftover).await?;
+        }
         if !leftover.is_empty() {
-            use tokio::io::AsyncWriteExt;
             other.stream.write_all(&leftover).await?;
         }
         let _ = tokio::io::copy_bidirectional(&mut stream, &mut other.stream).await;
@@ -120,6 +124,7 @@ async fn handle_relay_conn(
             uuid.clone(),
             WaitingLeg {
                 stream,
+                leftover,
                 peer_addr,
                 created_at: Instant::now(),
             },
