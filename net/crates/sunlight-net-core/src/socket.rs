@@ -48,22 +48,36 @@ pub async fn resolve_first(host_port: &str, default_port: u16) -> Result<SocketA
 #[cfg(windows)]
 pub fn disable_udp_connreset(sock: &std::net::UdpSocket) {
     use std::os::windows::io::AsRawSocket;
-    use windows_sys::Win32::Networking::WinSock::{WSAIoctl, SIO_UDP_CONNRESET};
+    const SIO_UDP_CONNRESET: u32 = 0x9800_000C;
+    #[link(name = "ws2_32")]
+    extern "system" {
+        fn WSAIoctl(
+            s: usize,
+            dw_io_control_code: u32,
+            lpv_in_buffer: *const core::ffi::c_void,
+            cb_in_buffer: u32,
+            lpv_out_buffer: *mut core::ffi::c_void,
+            cb_out_buffer: u32,
+            lpcb_bytes_returned: *mut u32,
+            lp_overlapped: *mut core::ffi::c_void,
+            lp_completion_routine: *const core::ffi::c_void,
+        ) -> i32;
+    }
 
     let raw = sock.as_raw_socket() as usize;
-    let mut flag: u32 = 0;
+    let flag: u32 = 0;
     let mut bytes_returned: u32 = 0;
     unsafe {
         let _ = WSAIoctl(
             raw,
             SIO_UDP_CONNRESET,
-            &mut flag as *mut u32 as *mut core::ffi::c_void,
+            &flag as *const u32 as *const core::ffi::c_void,
             std::mem::size_of::<u32>() as u32,
             std::ptr::null_mut(),
             0,
             &mut bytes_returned,
             std::ptr::null_mut(),
-            None,
+            std::ptr::null(),
         );
     }
 }

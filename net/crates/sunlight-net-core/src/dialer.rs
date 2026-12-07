@@ -157,8 +157,6 @@ pub async fn dial_peer_session(
                     if let Some(r) = held_relay.take() {
                         return Ok(r);
                     }
-                    relay_deadline = None;
-                    // Should not reach here with pending_futs empty, loop will exit
                     return Err(last_err.unwrap_or_else(|| anyhow!("dial failed")));
                 }
                 (res, _idx, remaining) = select_fut => {

@@ -244,20 +244,16 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File ./client/setup-deps.ps1 -Architecture x64 -SkipPyrowave
 
-      - name: Install & Cache Qt 6.9.3 (MSVC 2022 x64)
+      - name: Install & Cache Qt 6.12.0 (MSVC 2022 x64)
         uses: jdpurcell/install-qt-action@v5
         with:
           host: windows
           target: desktop
           arch: win64_msvc2022_64
-          version: '6.9.3'
+          version: '6.12.0'
           modules: 'qtmultimedia qtimageformats'
           use-naqt: true
           cache: true
-
-      - name: Install jom for parallel MSVC builds
-        shell: pwsh
-        run: choco install jom -y --no-progress
 
       - name: Setup sccache for MSVC C++17 compilation
         uses: mozilla-actions/sccache-action@v0.0.9
@@ -265,13 +261,15 @@ jobs:
       - name: Configure & Compile Sunlight.exe (with sccache + jom)
         env:
           SCCACHE_GHA_ENABLED: "true"
-          ACTIONS_CACHE_URL: ${{ env.ACTIONS_CACHE_URL }}
-          ACTIONS_RUNTIME_TOKEN: ${{ env.ACTIONS_RUNTIME_TOKEN }}
         shell: cmd
         run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
+          set "PATH=%CD%\client\scripts;%QT_ROOT_DIR%\bin;%PATH%"
+          call client\scripts\find-vswhere.bat
           if errorlevel 1 exit /b 1
-          set "PATH=%QT_ROOT_DIR%\bin;%PATH%"
+          for /f "usebackq delims=" %%i in (`%VSWHERE% -latest -property installationPath`) do (
+            call "%%i\VC\Auxiliary\Build\vcvarsall.bat" AMD64
+          )
+          if errorlevel 1 exit /b 1
           mkdir client\build-win-x64-release
           pushd client\build-win-x64-release
           qmake.exe CONFIG+=release CONFIG+=disable-pyrowave CONFIG+=sccache ..\Sunlight.pro
@@ -299,11 +297,17 @@ jobs:
           Copy-Item -Recurse -Force ci-artifacts/sunshine-host-win-x64/* "$dist/host/"
 
           $windeployqt = Join-Path $env:QT_ROOT_DIR "bin/windeployqt.exe"
-          & $windeployqt --qmldir client/app/gui --no-translations --release "$dist/Sunlight.exe"
+          & $windeployqt --dir $dist --release --qmldir client/app/gui --no-translations --no-opengl-sw --no-compiler-runtime --no-sql --no-system-d3d-compiler --no-system-dxc-compiler --skip-plugin-types qmltooling,generic --no-ffmpeg --force-openssl --no-quickcontrols2imagine --no-quickcontrols2universal --no-quickcontrols2imaginestyleimpl --no-quickcontrols2universalstyleimpl --no-quickcontrols2windowsstyleimpl "$dist/Sunlight.exe"
           if ($LASTEXITCODE -ne 0) { throw "windeployqt failed" }
 
+          $vcRedist = & "client/scripts/vswhere.exe" -latest -find "VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" | Select-Object -First 1
+          if ($vcRedist -and (Test-Path $vcRedist)) {
+            Copy-Item "$vcRedist\*.dll" $dist/ -Force
+          }
+
           Write-Host "=== SMOKE TESTS ==="
-          & "$dist/Sunlight.exe" --help
+          $out = & "$dist/Sunlight.exe" --help 2>&1
+          $out | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "Sunlight.exe --help failed ($LASTEXITCODE)" }
 
           & "$dist/sunlight-server.exe" --help
@@ -312,8 +316,8 @@ jobs:
           & "$dist/sunlight-net-cli.exe" --help
           if ($LASTEXITCODE -ne 0) { throw "sunlight-net-cli.exe --help failed ($LASTEXITCODE)" }
 
-          & "$dist/host/sunshine.exe" --version
-          if ($LASTEXITCODE -ne 0) { throw "host/sunshine.exe --version failed ($LASTEXITCODE)" }
+          & "$dist/host/sunshine.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw "host/sunshine.exe --help failed ($LASTEXITCODE)" }
 
       - name: Upload unified Sunlight-Windows-x64 bundle
         uses: actions/upload-artifact@v4

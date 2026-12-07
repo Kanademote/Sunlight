@@ -36,6 +36,15 @@ pub struct IdentityKeyPair {
     pub public_b64: String,
 }
 
+impl std::fmt::Debug for IdentityKeyPair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IdentityKeyPair")
+            .field("public_b64", &self.public_b64)
+            .field("secret_b64", &"<redacted>")
+            .finish()
+    }
+}
+
 impl IdentityKeyPair {
     pub fn generate() -> Self {
         let signing = SigningKey::generate(&mut OsRng);
