@@ -8,6 +8,7 @@
 
 #include <Windows.h>
 #include <WtsApi32.h>
+#include <shellapi.h>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -622,8 +623,14 @@ int cmdControl(const std::wstring& verb)
 
 } // namespace
 
-int wmain(int argc, wchar_t* argv[])
+int main()
 {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) {
+        return 1;
+    }
+
     std::wstring mode;
     std::wstring binary;
     std::wstring config;
@@ -635,6 +642,7 @@ int wmain(int argc, wchar_t* argv[])
     for (int i = 1; i < argc; ++i) {
         const std::wstring arg = argv[i];
         if (arg == L"--help" || arg == L"-h") {
+            LocalFree(argv);
             printHelp();
             return 0;
         } else if (arg == L"--install") {
@@ -664,6 +672,8 @@ int wmain(int argc, wchar_t* argv[])
             terminatePid = static_cast<DWORD>(_wtoi(argv[++i]));
         }
     }
+    LocalFree(argv);
+
     if (mode.empty() && startNow) {
         mode = L"start";
     }

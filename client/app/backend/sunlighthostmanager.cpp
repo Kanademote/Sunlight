@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMap>
+#include <QSet>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRandomGenerator>

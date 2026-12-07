@@ -181,6 +181,7 @@ async fn e2e_p2p_udp_dual_plane_tunnel() {
         force_relay: false,
         relay_fallback_delay_ms: 2500,
         connect_timeout_ms: 8000,
+        ..Default::default()
     };
 
     let host_id = PeerIdentity::generate();
@@ -250,6 +251,7 @@ async fn e2e_relay_fallback_tunnel() {
         force_relay: true,
         relay_fallback_delay_ms: 0,
         connect_timeout_ms: 8000,
+        ..Default::default()
     };
 
     let host_id = PeerIdentity::generate();
@@ -314,6 +316,7 @@ async fn e2e_lan_direct_tunnel() {
         force_relay: false,
         relay_fallback_delay_ms: 2500,
         connect_timeout_ms: 8000,
+        ..Default::default()
     };
 
     let host_id = PeerIdentity::generate();
