@@ -162,7 +162,6 @@ impl HbbsState {
         .await;
     }
 
-impl HbbsState {
     fn sign_id_pk(&self, id: &str, pk: &[u8]) -> Result<Vec<u8>> {
         let id_pk = IdPk {
             id: id.to_owned(),
