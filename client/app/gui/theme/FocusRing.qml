@@ -23,13 +23,13 @@ import "."
 Rectangle {
     // 环相对目标向外扩出的距离
     property int inset: 3
-    property real radius: Theme.radiusControl
+    property real targetRadius: Theme.radiusControl
 
     anchors.fill: parent
     anchors.margins: -inset
 
     z: 10
-    radius: radius > 0 ? radius + inset : 0
+    radius: targetRadius > 0 ? targetRadius + inset : 0
     color: "transparent"
     border.width: 2
     border.color: Theme.accent

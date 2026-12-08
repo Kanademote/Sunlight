@@ -47,7 +47,7 @@ Slider {
 
         FocusRing {
             visible: control.visualFocus
-            radius: 9
+            targetRadius: 9
         }
     }
 }

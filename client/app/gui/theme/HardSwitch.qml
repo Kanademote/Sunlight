@@ -45,7 +45,7 @@ Switch {
 
         FocusRing {
             visible: control.visualFocus
-            radius: parent.radius
+            targetRadius: parent.radius
         }
 
         Behavior on color {

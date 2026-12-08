@@ -49,7 +49,7 @@ CheckBox {
 
         FocusRing {
             visible: control.visualFocus
-            radius: 6
+            targetRadius: 6
         }
 
         // Own clicks on the painted box. FluentWinUI3 can ignore a stationary
