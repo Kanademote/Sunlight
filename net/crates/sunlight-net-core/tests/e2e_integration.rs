@@ -1,8 +1,8 @@
 use std::time::Duration;
 use sunlight_net_core::mock_rustdesk_server::{MockRustDeskServer, MockServerOptions};
 use sunlight_net_core::{
-    dial_peer_bridge, start_rendezvous_agent, test_nat_type, DialOptions, HostBridgeConfig,
-    NatType, NetworkConfig, PeerIdentity, PortMode, TransportMode,
+    dial_peer_bridge, query_online_states, start_rendezvous_agent, test_nat_type, DialOptions,
+    HostBridgeConfig, NatType, NetworkConfig, PeerIdentity, PortMode, TransportMode,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
@@ -154,6 +154,7 @@ async fn e2e_oss_rustdesk_nat_and_p2p_tcp_with_key() {
         require_key: true,
         same_intranet: false,
         always_relay: false,
+        ..Default::default()
     })
     .await
     .unwrap();
@@ -192,6 +193,7 @@ async fn e2e_oss_rustdesk_nat_and_p2p_tcp_with_key() {
         &net_cfg,
         &DialOptions {
             peer_id: host_id.id.clone(),
+            token: None,
             force_relay: Some(false),
             port_mode: PortMode::Ephemeral,
         },
@@ -213,6 +215,7 @@ async fn e2e_oss_rustdesk_lan_direct_and_relay_with_key() {
         require_key: true,
         same_intranet: true,
         always_relay: false,
+        ..Default::default()
     })
     .await
     .unwrap();
@@ -246,6 +249,7 @@ async fn e2e_oss_rustdesk_lan_direct_and_relay_with_key() {
         &net_cfg,
         &DialOptions {
             peer_id: host_id.id.clone(),
+            token: None,
             force_relay: Some(false),
             port_mode: PortMode::Ephemeral,
         },
@@ -261,6 +265,7 @@ async fn e2e_oss_rustdesk_lan_direct_and_relay_with_key() {
         &net_cfg,
         &DialOptions {
             peer_id: host_id.id.clone(),
+            token: None,
             force_relay: Some(true),
             port_mode: PortMode::Ephemeral,
         },
@@ -281,6 +286,7 @@ async fn e2e_oss_rustdesk_wrong_key_rejected() {
         require_key: true,
         same_intranet: false,
         always_relay: false,
+        ..Default::default()
     })
     .await
     .unwrap();
@@ -316,6 +322,7 @@ async fn e2e_oss_rustdesk_wrong_key_rejected() {
         &wrong_cfg,
         &DialOptions {
             peer_id: host_id.id.clone(),
+            token: None,
             force_relay: Some(false),
             port_mode: PortMode::Ephemeral,
         },
@@ -327,6 +334,99 @@ async fn e2e_oss_rustdesk_wrong_key_rejected() {
         err.to_string().contains("LICENSE_MISMATCH"),
         "unexpected error: {err}"
     );
+
+    agent.stop().await;
+    srv.shutdown().await;
+}
+
+#[tokio::test]
+async fn e2e_pro_rustdesk_key_exchange_required_token_and_online() {
+    let srv = MockRustDeskServer::start(MockServerOptions {
+        require_key: true,
+        same_intranet: false,
+        always_relay: false,
+        send_tcp_key_exchange: true,
+        required_token: Some("valid-user-token".to_owned()),
+    })
+    .await
+    .unwrap();
+
+    // NAT test must still succeed when hbbs pushes KeyExchange immediately
+    let nt = test_nat_type(&srv.rz_addr.to_string(), srv.nat_addr.port())
+        .await
+        .unwrap();
+    assert_eq!(nt, NatType::Asymmetric);
+
+    let mock = spawn_mock_sunshine().await;
+    let net_cfg = NetworkConfig {
+        rendezvous_server: srv.rz_addr.to_string(),
+        nat_test_port: srv.nat_addr.port(),
+        relay_server: Some(srv.relay_addr.to_string()),
+        server_public_key: Some(srv.server_pk_b64.clone()),
+        enable_tcp_p2p: true,
+        force_relay: false,
+        connect_timeout_ms: 8000,
+    };
+
+    // Host registers without needing login or token
+    let host_id = PeerIdentity::generate();
+    let agent = start_rendezvous_agent(
+        net_cfg.clone(),
+        HostBridgeConfig {
+            target_base_port: mock.base_port,
+            target_host: "127.0.0.1".to_owned(),
+        },
+        host_id.clone(),
+    )
+    .await
+    .unwrap();
+    wait_for_agent_ready(&agent).await;
+
+    // Online status check on port 21115 (custom mock port)
+    let online = query_online_states(
+        &srv.rz_addr.to_string(),
+        srv.nat_addr.port(),
+        "999888777",
+        &[host_id.id.clone(), "000000000".to_owned()],
+    )
+    .await
+    .unwrap();
+    assert_eq!(online, vec![true, false]);
+
+    // Dial without login token -> exact server error "Not login"
+    let err = dial_peer_bridge(
+        10,
+        &net_cfg,
+        &DialOptions {
+            peer_id: host_id.id.clone(),
+            token: None,
+            force_relay: Some(false),
+            port_mode: PortMode::Ephemeral,
+        },
+    )
+    .await
+    .err()
+    .expect("dial without login token should fail");
+    assert!(
+        err.to_string().contains("Not login"),
+        "unexpected error: {err}"
+    );
+
+    // Dial with valid token -> KeyExchange + P2P/Relay tunnel succeeds
+    let bridge = dial_peer_bridge(
+        11,
+        &net_cfg,
+        &DialOptions {
+            peer_id: host_id.id.clone(),
+            token: Some("valid-user-token".to_owned()),
+            force_relay: Some(false),
+            port_mode: PortMode::Ephemeral,
+        },
+    )
+    .await
+    .unwrap();
+    verify_tunnel_traffic(&bridge.endpoints).await;
+    bridge.close().await;
 
     agent.stop().await;
     srv.shutdown().await;

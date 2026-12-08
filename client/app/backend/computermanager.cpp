@@ -3,6 +3,7 @@
 #include "nvcomputer.h"
 #include "nvhttp.h"
 #include "nvpairingmanager.h"
+#include "rustdeskapi.h"
 #include "sunlightnetworkmanager.h"
 
 #include <Limelight.h>
@@ -111,7 +112,17 @@ private:
             bool wasOnline = m_Computer->state == NvComputer::CS_ONLINE;
 
             if (!m_Computer->sunlightPeerId.isEmpty() && !m_Computer->sunlightTunnel.active) {
-                ComputerManager::ensureRemoteTunnel(m_Computer);
+                const QString currentTok = RustDeskApiManager::instance()->accessToken();
+                if (!m_AuthBlocked || currentTok != m_LastCheckedToken) {
+                    QString tunnelErr;
+                    if (ComputerManager::ensureRemoteTunnel(m_Computer, &tunnelErr)) {
+                        m_AuthBlocked = false;
+                        m_LastCheckedToken = currentTok;
+                    } else {
+                        m_LastCheckedToken = currentTok;
+                        m_AuthBlocked = SunlightNetworkManager::isLikelyAuthError(tunnelErr);
+                    }
+                }
             }
 
             for (int i = 0; i < (wasOnline ? TRIES_BEFORE_OFFLINING : 1) && !online; i++) {
@@ -182,6 +193,8 @@ signals:
 
 private:
     NvComputer* m_Computer;
+    bool m_AuthBlocked = false;
+    QString m_LastCheckedToken;
 };
 
 ComputerManager::ComputerManager(StreamingPreferences* prefs)
@@ -1144,25 +1157,29 @@ class PendingSunlightPeerAddTask : public QObject, public QRunnable
     Q_OBJECT
 
 public:
-    PendingSunlightPeerAddTask(ComputerManager* computerManager, QString peerId)
+    PendingSunlightPeerAddTask(ComputerManager* computerManager, QString peerId, QString displayAlias = QString())
         : m_ComputerManager(computerManager),
-          m_PeerId(SunlightNetworkManager::normalizePeerId(peerId))
+          m_PeerId(SunlightNetworkManager::normalizePeerId(peerId)),
+          m_DisplayAlias(displayAlias.trimmed())
     {
         connect(this, &PendingSunlightPeerAddTask::computerAddCompleted,
                 computerManager, &ComputerManager::computerAddCompleted);
+        connect(this, &PendingSunlightPeerAddTask::remotePeerAddFailed,
+                computerManager, &ComputerManager::remotePeerAddFailed);
         connect(this, &PendingSunlightPeerAddTask::computerStateChanged,
                 computerManager, &ComputerManager::handleComputerStateChanged);
     }
 
 signals:
     void computerAddCompleted(QVariant success, QVariant detectedPortBlocking);
+    void remotePeerAddFailed(QString peerId, QString errorMessage, bool mayNeedLogin);
     void computerStateChanged(NvComputer* computer);
 
 private:
     void run() override
     {
         if (m_PeerId.isEmpty()) {
-            emit computerAddCompleted(false, false);
+            emit remotePeerAddFailed(QString(), tr("Invalid Peer ID"), false);
             return;
         }
 
@@ -1170,7 +1187,7 @@ private:
         QString err;
         if (!SunlightNetworkManager::instance()->connectPeerBlocking(m_PeerId, &ep, &err)) {
             qWarning() << "Failed to connect remote Sunlight peer" << m_PeerId << ":" << err;
-            emit computerAddCompleted(false, false);
+            emit remotePeerAddFailed(m_PeerId, err, SunlightNetworkManager::isLikelyAuthError(err));
             return;
         }
 
@@ -1183,11 +1200,17 @@ private:
             serverInfo = http.getServerInfo(NvHTTP::NVLL_VERBOSE);
         } catch (...) {
             SunlightNetworkManager::instance()->disconnectPeer(m_PeerId);
-            emit computerAddCompleted(false, false);
+            emit remotePeerAddFailed(m_PeerId,
+                                     tr("Tunnel established, but Sunshine Host Engine on peer %1 is not responding. Make sure Sunlight/Sunshine host is running on that PC.").arg(m_PeerId),
+                                     false);
             return;
         }
 
         NvComputer* newComputer = new NvComputer(http, serverInfo);
+        if (!m_DisplayAlias.isEmpty()) {
+            newComputer->name = m_DisplayAlias;
+            newComputer->hasCustomName = true;
+        }
         newComputer->sunlightPeerId = m_PeerId;
         newComputer->sunlightTunnel = ep;
         newComputer->activeAddress = tunnelAddr;
@@ -1238,11 +1261,17 @@ private:
 
     ComputerManager* m_ComputerManager;
     QString m_PeerId;
+    QString m_DisplayAlias;
 };
 
 void ComputerManager::addRemotePeerById(QString peerId)
 {
     QThreadPool::globalInstance()->start(new PendingSunlightPeerAddTask(this, peerId));
+}
+
+void ComputerManager::connectOrAddRemotePeer(QString peerId, QString displayAlias)
+{
+    QThreadPool::globalInstance()->start(new PendingSunlightPeerAddTask(this, peerId, displayAlias));
 }
 
 #include "computermanager.moc"

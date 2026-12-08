@@ -4,7 +4,7 @@ use blake2::digest::{consts::U32, KeyInit, Mac};
 use blake2::Blake2bMac;
 use bytes::{BufMut, BytesMut};
 use crypto_box::{
-    aead::{Aead, KeyInit as _},
+    aead::Aead,
     PublicKey as BoxPublicKey, SalsaBox, SecretKey as BoxSecretKey,
 };
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};

@@ -12,6 +12,8 @@ import StreamingPreferences 1.0
 import SystemProperties 1.0
 import SdlGamepadKeyNavigation 1.0
 import ImageUtils 1.0
+import RustDeskApiManager 1.0
+import SunlightNetworkManager 1.0
 
 import "theme"
 import "Brand.js" as Brand
@@ -53,6 +55,7 @@ FocusScope {
 
     StackView.onActivated: {
         ComputerManager.computerAddCompleted.connect(addComplete)
+        ComputerManager.remotePeerAddFailed.connect(remoteAddFailed)
         backgroundImage.reloadFromPreferences(false)
 
         if (SdlGamepadKeyNavigation.gamepadUiNavigationEnabled() &&
@@ -69,6 +72,7 @@ FocusScope {
 
     StackView.onDeactivating: {
         ComputerManager.computerAddCompleted.disconnect(addComplete)
+        ComputerManager.remotePeerAddFailed.disconnect(remoteAddFailed)
     }
 
     Connections {
@@ -100,6 +104,13 @@ FocusScope {
 
             errorDialog.open()
         }
+    }
+
+    function remoteAddFailed(peerId, errorMessage, mayNeedLogin) {
+        remoteAddErrorDialog.peerId = peerId || ""
+        remoteAddErrorDialog.errorText = errorMessage || qsTr("Failed to connect to remote Peer ID.")
+        remoteAddErrorDialog.suggestLogin = (mayNeedLogin === true) || !RustDeskApiManager.loggedIn
+        remoteAddErrorDialog.open()
     }
 
     function createModel() {
@@ -520,6 +531,32 @@ FocusScope {
                     }
 
                     HardButton {
+                        visible: !RustDeskApiManager.loggedIn
+                        text: qsTr("Sign In")
+                        onClicked: window.openRustDeskLoginDialog()
+                    }
+
+                    HardButton {
+                        visible: RustDeskApiManager.loggedIn
+                        enabled: !RustDeskApiManager.syncingDirectory
+                        text: RustDeskApiManager.syncingDirectory ? qsTr("Syncing...") : qsTr("Sync Directory")
+                        onClicked: RustDeskApiManager.syncDirectory()
+                    }
+
+                    HardButton {
+                        visible: RustDeskApiManager.loggedIn
+                        text: qsTr("+ Add to Book")
+                        onClicked: {
+                            abPeerDialog.editMode = false
+                            abPeerDialog.peerIdValue = ""
+                            abPeerDialog.aliasValue = ""
+                            abPeerDialog.noteValue = ""
+                            abPeerDialog.tagsTextValue = ""
+                            abPeerDialog.open()
+                        }
+                    }
+
+                    HardButton {
                         primary: onlineModel.count === 0
                         text: qsTr("+ Add Peer ID")
                         onClicked: window.openAddPcDialog(true)
@@ -568,6 +605,250 @@ FocusScope {
                             font.family: Theme.fontMono
                             font.pointSize: Theme.fontBody
                             wrapMode: Text.Wrap
+                        }
+                    }
+                }
+
+                // 云端地址簿 & 设备组目录（登录后自动显示）
+                Rectangle {
+                    id: cloudDirectoryPanel
+                    visible: RustDeskApiManager.loggedIn || RustDeskApiManager.directoryPeers.length > 0
+                    width: parent.width
+                    implicitHeight: cloudDirCol.implicitHeight + Theme.spaceMd * 2
+                    color: Qt.rgba(Theme.surface.r, Theme.surface.g, Theme.surface.b, 0.80)
+                    border.width: 1
+                    border.color: Theme.lineStrong
+
+                    Column {
+                        id: cloudDirCol
+                        anchors {
+                            left: parent.left
+                            right: parent.right
+                            top: parent.top
+                            margins: Theme.spaceMd
+                        }
+                        spacing: Theme.spaceSm
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: Theme.spaceSm
+
+                            Text {
+                                text: qsTr("Cloud Directory (%1)").arg(RustDeskApiManager.displayName || RustDeskApiManager.username)
+                                color: Theme.text
+                                font.family: Theme.fontSans
+                                font.pointSize: Theme.fontRowTitle
+                                font.bold: true
+                            }
+
+                            HardButton {
+                                primary: RustDeskApiManager.selectedSourceFilter === "all"
+                                text: qsTr("All")
+                                onClicked: RustDeskApiManager.selectedSourceFilter = "all"
+                            }
+
+                            HardButton {
+                                primary: RustDeskApiManager.selectedSourceFilter === "ab"
+                                text: qsTr("Address Book")
+                                onClicked: RustDeskApiManager.selectedSourceFilter = "ab"
+                            }
+
+                            HardButton {
+                                primary: RustDeskApiManager.selectedSourceFilter === "group"
+                                text: qsTr("Device Groups")
+                                onClicked: RustDeskApiManager.selectedSourceFilter = "group"
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            HardTextField {
+                                id: dirSearchField
+                                placeholderText: qsTr("Search ID / Name / Group...")
+                                Layout.preferredWidth: 220
+                                text: RustDeskApiManager.searchFilter
+                                onTextChanged: RustDeskApiManager.searchFilter = text
+                            }
+
+                            HardButton {
+                                text: qsTr("+ Tag")
+                                onClicked: {
+                                    tagNameField.clear()
+                                    addTagDialog.open()
+                                }
+                            }
+                        }
+
+                        // 多地址簿切换条（个人 + 共享地址簿）
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.spaceXs
+                            visible: RustDeskApiManager.addressBookProfiles.length > 1
+
+                            Repeater {
+                                model: RustDeskApiManager.addressBookProfiles
+                                delegate: HardButton {
+                                    required property var modelData
+                                    primary: RustDeskApiManager.currentAbGuid === String(modelData.guid || "")
+                                    text: String(modelData.name || "") + (modelData.readOnly ? qsTr(" (RO)") : "")
+                                    onClicked: RustDeskApiManager.currentAbGuid = String(modelData.guid || "")
+                                }
+                            }
+                        }
+
+                        // 标签筛选条
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.spaceXs
+                            visible: RustDeskApiManager.addressBookTags.length > 0 && RustDeskApiManager.selectedSourceFilter !== "group"
+
+                            HardButton {
+                                primary: RustDeskApiManager.selectedTagFilter === ""
+                                text: qsTr("All Tags")
+                                onClicked: RustDeskApiManager.selectedTagFilter = ""
+                            }
+
+                            Repeater {
+                                model: RustDeskApiManager.addressBookTags
+                                delegate: Row {
+                                    required property var modelData
+                                    spacing: 2
+
+                                    HardButton {
+                                        primary: RustDeskApiManager.selectedTagFilter === String(modelData.name || "")
+                                        text: String(modelData.name || "")
+                                        onClicked: RustDeskApiManager.selectedTagFilter = String(modelData.name || "")
+                                    }
+
+                                    HardButton {
+                                        text: "x"
+                                        onClicked: RustDeskApiManager.deleteTag(RustDeskApiManager.currentAbGuid, String(modelData.name || ""))
+                                    }
+                                }
+                            }
+                        }
+
+                        // 提示或空状态
+                        Text {
+                            visible: RustDeskApiManager.directoryPeers.length === 0
+                            width: parent.width
+                            text: RustDeskApiManager.syncingDirectory
+                                  ? qsTr("Synchronizing address book and accessible devices...")
+                                  : qsTr("No devices match the current filter. Click \"+ Add to Book\" to save a device, or connect directly by Peer ID.")
+                            color: Theme.textDim
+                            font.family: Theme.fontMono
+                            font.pointSize: Theme.fontCaption
+                            wrapMode: Text.Wrap
+                        }
+
+                        // 云端设备列表
+                        Repeater {
+                            model: RustDeskApiManager.directoryPeers
+                            delegate: Rectangle {
+                                required property var modelData
+                                width: cloudDirCol.width
+                                implicitHeight: peerRowLayout.implicitHeight + Theme.spaceSm * 2
+                                color: Theme.ink
+                                border.width: 1
+                                border.color: Theme.line
+
+                                RowLayout {
+                                    id: peerRowLayout
+                                    anchors {
+                                        left: parent.left
+                                        right: parent.right
+                                        verticalCenter: parent.verticalCenter
+                                        margins: Theme.spaceSm
+                                    }
+                                    spacing: Theme.spaceSm
+
+                                    Rectangle {
+                                        width: 10
+                                        height: 10
+                                        color: modelData.onlineKnown === true
+                                               ? (modelData.online === true ? Theme.acid : Theme.danger)
+                                               : Theme.textFaint
+                                    }
+
+                                    Column {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+
+                                        RowLayout {
+                                            spacing: Theme.spaceSm
+
+                                            Text {
+                                                text: String(modelData.displayName || modelData.id || "")
+                                                color: Theme.text
+                                                font.family: Theme.fontSans
+                                                font.pointSize: Theme.fontRowTitle
+                                                font.bold: true
+                                            }
+
+                                            Text {
+                                                text: String(modelData.id || "")
+                                                color: Theme.accent
+                                                font.family: Theme.fontMono
+                                                font.pointSize: Theme.fontBody
+                                            }
+
+                                            Text {
+                                                visible: String(modelData.deviceGroupName || "") !== ""
+                                                text: "[" + String(modelData.deviceGroupName || "") + "]"
+                                                color: Theme.textDim
+                                                font.family: Theme.fontMono
+                                                font.pointSize: Theme.fontCaption
+                                            }
+                                        }
+
+                                        Text {
+                                            readonly property var tagArr: modelData.tags || []
+                                            text: {
+                                                var parts = []
+                                                if (modelData.username) parts.push(String(modelData.username))
+                                                if (modelData.platform) parts.push(String(modelData.platform))
+                                                if (tagArr && tagArr.length > 0) parts.push("#" + tagArr.join(", #"))
+                                                if (modelData.note) parts.push(String(modelData.note))
+                                                return parts.length > 0 ? parts.join(" · ") : qsTr("Cloud Device")
+                                            }
+                                            color: Theme.textDim
+                                            font.family: Theme.fontMono
+                                            font.pointSize: Theme.fontCaption
+                                            elide: Text.ElideRight
+                                            width: parent.width
+                                        }
+                                    }
+
+                                    HardButton {
+                                        primary: true
+                                        text: qsTr("Connect")
+                                        onClicked: ComputerManager.connectOrAddRemotePeer(
+                                                       String(modelData.id || ""),
+                                                       String(modelData.displayName || ""))
+                                    }
+
+                                    HardButton {
+                                        visible: modelData.source === "ab" && modelData.readOnly !== true
+                                        text: qsTr("Edit")
+                                        onClicked: {
+                                            abPeerDialog.editMode = true
+                                            abPeerDialog.abGuidValue = String(modelData.abGuid || "")
+                                            abPeerDialog.peerIdValue = String(modelData.id || "")
+                                            abPeerDialog.aliasValue = String(modelData.alias || "")
+                                            abPeerDialog.noteValue = String(modelData.note || "")
+                                            abPeerDialog.tagsTextValue = (modelData.tags || []).join(", ")
+                                            abPeerDialog.open()
+                                        }
+                                    }
+
+                                    HardButton {
+                                        visible: modelData.source === "ab" && modelData.readOnly !== true
+                                        text: qsTr("Remove")
+                                        onClicked: RustDeskApiManager.removePeerFromAddressBook(
+                                                       String(modelData.abGuid || ""),
+                                                       String(modelData.id || ""))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -711,6 +992,204 @@ FocusScope {
     ErrorMessageDialog {
         id: errorDialog
         helpUrl: "https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide"
+    }
+
+    NavigableDialog {
+        id: remoteAddErrorDialog
+        property string peerId: ""
+        property string errorText: ""
+        property bool suggestLogin: false
+
+        title: qsTr("Remote Connection Notice")
+        standardButtons: Dialog.Close
+
+        ColumnLayout {
+            width: 420
+            spacing: Theme.spaceSm
+
+            Text {
+                text: remoteAddErrorDialog.peerId !== ""
+                      ? qsTr("Peer ID: %1").arg(remoteAddErrorDialog.peerId)
+                      : ""
+                visible: remoteAddErrorDialog.peerId !== ""
+                color: Theme.accent
+                font.family: Theme.fontMono
+                font.pointSize: Theme.fontBody
+                Layout.fillWidth: true
+            }
+
+            Text {
+                text: remoteAddErrorDialog.errorText
+                color: Theme.text
+                font.family: Theme.fontSans
+                font.pointSize: Theme.fontBody
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+
+            Text {
+                visible: remoteAddErrorDialog.suggestLogin
+                text: qsTr("Your RustDesk server may require signing in before initiating remote control sessions.")
+                color: Theme.textDim
+                font.family: Theme.fontSans
+                font.pointSize: Theme.fontCaption
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+
+            HardButton {
+                visible: remoteAddErrorDialog.suggestLogin
+                primary: true
+                text: qsTr("Sign In")
+                onClicked: {
+                    remoteAddErrorDialog.close()
+                    window.openRustDeskLoginDialog()
+                }
+            }
+        }
+    }
+
+    NavigableDialog {
+        id: abPeerDialog
+        property bool editMode: false
+        property string abGuidValue: ""
+        property string peerIdValue: ""
+        property string aliasValue: ""
+        property string noteValue: ""
+        property string tagsTextValue: ""
+
+        title: editMode ? qsTr("Edit Address Book Device") : qsTr("Add Device to Address Book")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+
+        onOpened: {
+            abPeerIdField.text = peerIdValue
+            abAliasField.text = aliasValue
+            abNoteField.text = noteValue
+            abTagsField.text = tagsTextValue
+            if (editMode) {
+                abAliasField.forceActiveFocus()
+            } else {
+                abPeerIdField.forceActiveFocus()
+            }
+        }
+
+        onAccepted: {
+            var rawTags = abTagsField.text.split(",")
+            var tags = []
+            for (var i = 0; i < rawTags.length; i++) {
+                var t = rawTags[i].trim()
+                if (t !== "") {
+                    tags.push(t)
+                }
+            }
+            if (editMode) {
+                RustDeskApiManager.updateAddressBookPeer(
+                            abGuidValue,
+                            abPeerIdField.text,
+                            abAliasField.text,
+                            abNoteField.text,
+                            tags)
+            } else {
+                RustDeskApiManager.addPeerToAddressBook(
+                            RustDeskApiManager.currentAbGuid,
+                            abPeerIdField.text,
+                            abAliasField.text,
+                            abNoteField.text,
+                            tags)
+            }
+        }
+
+        ColumnLayout {
+            width: 380
+            spacing: Theme.spaceSm
+
+            Text {
+                text: qsTr("Peer ID")
+                color: Theme.textDim
+                font.family: Theme.fontSans
+                font.pointSize: Theme.fontCaption
+            }
+
+            HardTextField {
+                id: abPeerIdField
+                enabled: !abPeerDialog.editMode
+                placeholderText: "123 456 789"
+                Layout.fillWidth: true
+            }
+
+            Text {
+                text: qsTr("Alias")
+                color: Theme.textDim
+                font.family: Theme.fontSans
+                font.pointSize: Theme.fontCaption
+            }
+
+            HardTextField {
+                id: abAliasField
+                placeholderText: qsTr("Optional display name")
+                Layout.fillWidth: true
+            }
+
+            Text {
+                text: qsTr("Tags (comma separated)")
+                color: Theme.textDim
+                font.family: Theme.fontSans
+                font.pointSize: Theme.fontCaption
+            }
+
+            HardTextField {
+                id: abTagsField
+                placeholderText: "home, pc"
+                Layout.fillWidth: true
+            }
+
+            Text {
+                text: qsTr("Note")
+                color: Theme.textDim
+                font.family: Theme.fontSans
+                font.pointSize: Theme.fontCaption
+            }
+
+            HardTextField {
+                id: abNoteField
+                placeholderText: qsTr("Optional note")
+                Layout.fillWidth: true
+            }
+        }
+    }
+
+    NavigableDialog {
+        id: addTagDialog
+        title: qsTr("Add Tag")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+
+        onOpened: tagNameField.forceActiveFocus()
+
+        onAccepted: {
+            if (tagNameField.text.trim() !== "") {
+                RustDeskApiManager.addTag(RustDeskApiManager.currentAbGuid, tagNameField.text)
+            }
+        }
+
+        ColumnLayout {
+            width: 320
+            spacing: Theme.spaceSm
+
+            Text {
+                text: qsTr("Tag Name")
+                color: Theme.textDim
+                font.family: Theme.fontSans
+                font.pointSize: Theme.fontCaption
+            }
+
+            HardTextField {
+                id: tagNameField
+                placeholderText: "work"
+                Layout.fillWidth: true
+                Keys.onReturnPressed: addTagDialog.accept()
+                Keys.onEnterPressed: addTagDialog.accept()
+            }
+        }
     }
 
     NavigableMessageDialog {

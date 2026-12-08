@@ -302,6 +302,7 @@ SOURCES += \
     streaming/video/overlaymenubutton.cpp \
     streaming/video/overlaytoast.cpp \
     backend/systemproperties.cpp \
+    backend/rustdeskapi.cpp \
     backend/sunlighthostmanager.cpp \
     backend/sunlightnetworkmanager.cpp \
     backend/sunlighttraymanager.cpp \
@@ -390,6 +391,7 @@ HEADERS += \
     streaming/video/overlaytoast.h \
     backend/systemproperties.h \
     backend/dpapisecret.h \
+    backend/rustdeskapi.h \
     backend/sunlighthostmanager.h \
     backend/sunlightnetworkmanager.h \
     backend/sunlighttraymanager.h \

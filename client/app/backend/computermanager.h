@@ -238,6 +238,8 @@ public:
 
     Q_INVOKABLE void addRemotePeerById(QString peerId);
 
+    Q_INVOKABLE void connectOrAddRemotePeer(QString peerId, QString displayAlias = QString());
+
     static bool ensureRemoteTunnel(NvComputer* computer, QString* outError = nullptr);
 
     void addNewHost(NvAddress address, bool mdns, QString name = QString(), NvAddress mdnsIpv6Address = NvAddress());
@@ -265,6 +267,8 @@ signals:
     void pairingCompleted(NvComputer* computer, QString error);
 
     void computerAddCompleted(QVariant success, QVariant detectedPortBlocking);
+
+    void remotePeerAddFailed(QString peerId, QString errorMessage, bool mayNeedLogin);
 
     void quitAppCompleted(QVariant error);
 

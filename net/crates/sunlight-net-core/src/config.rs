@@ -100,6 +100,11 @@ impl PeerIdentity {
             clean
         }
     }
+
+    /// Standard Base64 encoding of the device UUID bytes, matching RustDesk API `/api/login` & `/api/sysinfo`.
+    pub fn uuid_b64(&self) -> String {
+        STANDARD.encode(self.uuid.as_bytes())
+    }
 }
 
 pub fn normalize_peer_id(raw: &str) -> String {
@@ -248,6 +253,8 @@ impl Default for HostBridgeConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DialOptions {
     pub peer_id: String,
+    #[serde(default)]
+    pub token: Option<String>,
     #[serde(default)]
     pub force_relay: Option<bool>,
     #[serde(default)]

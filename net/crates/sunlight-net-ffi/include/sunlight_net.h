@@ -34,7 +34,7 @@ void sunlight_net_destroy(SunlightNetContext* ctx);
 
 /**
  * Write JSON identity info into `out_json`:
- * { "id": "123456789", "formatted_id": "123 456 789", "public_key": "..." }
+ * { "id": "123456789", "formatted_id": "123 456 789", "uuid_b64": "...", "public_key": "..." }
  * Returns 0 on success, -1 on error.
  */
 int sunlight_net_get_identity(SunlightNetContext* ctx, char* out_json, size_t out_cap);
@@ -61,6 +61,19 @@ int sunlight_net_decode_server_config(const char* encoded_str, char* out_json, s
 int sunlight_net_probe_nat(SunlightNetContext* ctx, char* out_json, size_t out_cap);
 
 /**
+ * Query online states for peer IDs on `hbbs` (NAT/online port `rz_port - 1` or `nat_test_port`).
+ * `peers_json`: JSON array of peer ID strings, e.g. `["123456789","987654321"]`.
+ * Writes `{ "online": [...], "offline": [...] }`.
+ * Returns 0 on success, -1 on error.
+ */
+int sunlight_net_query_online_states(
+    SunlightNetContext* ctx,
+    const char* peers_json,
+    char* out_json,
+    size_t out_cap
+);
+
+/**
  * Start publishing the local Sunshine host via rendezvous / P2P TCP / hbbr relay.
  * `host_cfg_json` may be NULL or `{ "target_host": "127.0.0.1", "target_base_port": 47989 }`.
  * Returns 0 on success, -1 on error.
@@ -82,7 +95,7 @@ int sunlight_net_host_status(SunlightNetContext* ctx, char* out_json, size_t out
 /**
  * Dial a remote Sunlight Peer ID and spawn a local loopback bridge.
  * `dial_cfg_json`:
- * { "peer_id": "123456789", "force_relay": null, "ephemeral": true }
+ * { "peer_id": "123456789", "token": "<optional bearer token>", "force_relay": null, "ephemeral": true }
  * Writes `TunnelEndpoints` JSON into `out_tunnel_json`.
  * Returns 0 on success, -1 on error.
  */

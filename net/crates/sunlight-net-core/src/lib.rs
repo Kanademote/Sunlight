@@ -17,4 +17,4 @@ pub use config::{
     TransportMode, TunnelEndpoints, TunnelStats,
 };
 pub use dialer::dial_peer_bridge;
-pub use nat::test_nat_type;
+pub use nat::{query_online_states, test_nat_type};

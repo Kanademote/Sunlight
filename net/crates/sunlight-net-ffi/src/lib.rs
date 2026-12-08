@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use sunlight_net_core::{
     decode_rustdesk_server_config, dial_peer_bridge, encode_rustdesk_server_config,
-    start_rendezvous_agent, test_nat_type, ClientBridge, DialOptions, HostBridgeConfig, NatType,
-    NetworkConfig, PeerIdentity, PortMode, RendezvousAgentHandle, RustDeskServerConfig,
+    normalize_peer_id, query_online_states, start_rendezvous_agent, test_nat_type, ClientBridge,
+    DialOptions, HostBridgeConfig, NatType, NetworkConfig, PeerIdentity, PortMode,
+    RendezvousAgentHandle, RustDeskServerConfig,
 };
 use tokio::runtime::{Builder as RuntimeBuilder, Runtime};
 
@@ -37,6 +38,8 @@ struct FfiCreateConfig {
 struct FfiDialRequest {
     peer_id: String,
     #[serde(default)]
+    token: Option<String>,
+    #[serde(default)]
     force_relay: Option<bool>,
     #[serde(default = "default_true")]
     ephemeral: bool,
@@ -52,7 +55,14 @@ fn default_true() -> bool {
 struct IdentityJson {
     id: String,
     formatted_id: String,
+    uuid_b64: String,
     public_key: String,
+}
+
+#[derive(Serialize)]
+struct OnlineStatesJson {
+    online: Vec<String>,
+    offline: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -219,6 +229,7 @@ pub unsafe extern "C" fn sunlight_net_get_identity(
     let payload = IdentityJson {
         id: ctx.identity.id.clone(),
         formatted_id: ctx.identity.formatted_id(),
+        uuid_b64: ctx.identity.uuid_b64(),
         public_key: ctx.identity.keypair.public_b64.clone(),
     };
     match write_json_out(&payload, out_json, out_cap) {
@@ -277,6 +288,52 @@ pub unsafe extern "C" fn sunlight_net_probe_nat(
     ));
     let nat = res.unwrap_or(NatType::Unknown);
     match write_json_out(&NatJson { nat_type: nat }, out_json, out_cap) {
+        Ok(()) => 0,
+        Err(e) => {
+            ctx.set_error(e);
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sunlight_net_query_online_states(
+    ctx: *mut SunlightNetContext,
+    peers_json: *const c_char,
+    out_json: *mut c_char,
+    out_cap: usize,
+) -> c_int {
+    if ctx.is_null() {
+        return -1;
+    }
+    let ctx = &*ctx;
+    let res = (|| -> Result<()> {
+        let raw = read_opt_cstr(peers_json)?
+            .ok_or_else(|| anyhow!("peers_json must not be null"))?;
+        let parsed: Vec<String> = serde_json::from_str(&raw)?;
+        let normalized: Vec<String> = parsed
+            .into_iter()
+            .map(|p| normalize_peer_id(&p))
+            .filter(|p| !p.is_empty())
+            .collect();
+        let states = ctx.rt.block_on(query_online_states(
+            &ctx.net_cfg.rendezvous_server,
+            ctx.net_cfg.nat_test_port,
+            &ctx.identity.id,
+            &normalized,
+        ))?;
+        let mut online = Vec::new();
+        let mut offline = Vec::new();
+        for (pid, is_on) in normalized.into_iter().zip(states.into_iter()) {
+            if is_on {
+                online.push(pid);
+            } else {
+                offline.push(pid);
+            }
+        }
+        write_json_out(&OnlineStatesJson { online, offline }, out_json, out_cap)
+    })();
+    match res {
         Ok(()) => 0,
         Err(e) => {
             ctx.set_error(e);
@@ -395,6 +452,7 @@ pub unsafe extern "C" fn sunlight_net_client_connect(
         };
         let opts = DialOptions {
             peer_id: req.peer_id,
+            token: req.token,
             force_relay: req.force_relay,
             port_mode,
         };

@@ -7,6 +7,7 @@ use sunlight_net_ffi::{
     sunlight_net_create, sunlight_net_decode_server_config, sunlight_net_destroy,
     sunlight_net_encode_server_config, sunlight_net_get_identity, sunlight_net_host_start,
     sunlight_net_host_status, sunlight_net_host_stop, sunlight_net_probe_nat,
+    sunlight_net_query_online_states,
 };
 
 #[test]
@@ -17,6 +18,7 @@ fn ffi_full_lifecycle_e2e_oss_rustdesk() {
             require_key: true,
             same_intranet: false,
             always_relay: false,
+            ..Default::default()
         }))
         .unwrap();
 
@@ -73,6 +75,7 @@ fn ffi_full_lifecycle_e2e_oss_rustdesk() {
         let id_val: Value =
             serde_json::from_str(CStr::from_ptr(buf.as_ptr()).to_str().unwrap()).unwrap();
         let peer_id = id_val["id"].as_str().unwrap().to_owned();
+        assert!(!id_val["uuid_b64"].as_str().unwrap().is_empty());
 
         assert_eq!(
             sunlight_net_probe_nat(client_ctx, buf.as_mut_ptr(), buf.len()),
@@ -92,6 +95,25 @@ fn ffi_full_lifecycle_e2e_oss_rustdesk() {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+
+        let online_peers = CString::new(
+            serde_json::json!([peer_id.clone(), "000000000"]).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            sunlight_net_query_online_states(
+                client_ctx,
+                online_peers.as_ptr(),
+                buf.as_mut_ptr(),
+                buf.len()
+            ),
+            0
+        );
+        let online_val: Value =
+            serde_json::from_str(CStr::from_ptr(buf.as_ptr()).to_str().unwrap()).unwrap();
+        assert_eq!(online_val["online"].as_array().unwrap().len(), 1);
+        assert_eq!(online_val["online"][0].as_str().unwrap(), peer_id);
+        assert_eq!(online_val["offline"][0].as_str().unwrap(), "000000000");
 
         let dial_req = CString::new(
             serde_json::json!({ "peer_id": peer_id, "ephemeral": true }).to_string(),

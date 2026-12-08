@@ -1,6 +1,6 @@
 use crate::bridge::ClientBridge;
 use crate::config::{normalize_peer_id, DialOptions, NatType, NetworkConfig, TransportMode};
-use crate::nat::{open_rendezvous_tcp, recv_rz_tcp, send_rz_tcp, test_nat_type};
+use crate::nat::{test_nat_type, RendezvousTcp};
 use crate::punch::punch_tcp_until_connected;
 use crate::socket::{connect_tcp_from_local, ensure_port, parse_port, replace_port, resolve_first};
 use crate::transport::{start_stream_client, PeerSessionRunner};
@@ -84,11 +84,19 @@ pub async fn dial_peer_session(
         .unwrap_or("")
         .trim()
         .to_owned();
+    let token = opts.token.as_deref().unwrap_or("").trim().to_owned();
     let force_relay = opts.force_relay.unwrap_or(net_cfg.force_relay);
 
     if force_relay || !net_cfg.enable_tcp_p2p {
-        return request_and_connect_relay(net_cfg, &rz_host_port, peer_id, &licence_key, None)
-            .await;
+        return request_and_connect_relay(
+            net_cfg,
+            &rz_host_port,
+            peer_id,
+            &licence_key,
+            &token,
+            None,
+        )
+        .await;
     }
 
     let local_nat = test_nat_type(&rz_host_port, net_cfg.nat_test_port)
@@ -100,7 +108,12 @@ pub async fn dial_peer_session(
         connect_tcp_from_local(rz_addr, None, Duration::from_millis(net_cfg.connect_timeout_ms))
             .await?;
     let my_local_addr = tcp_stream.local_addr()?;
-    let mut framed = open_rendezvous_tcp(tcp_stream);
+    let mut rz = RendezvousTcp::new(tcp_stream);
+    if !licence_key.is_empty() && !token.is_empty() {
+        let _ = rz
+            .try_secure_tcp(&licence_key, Duration::from_millis(700))
+            .await?;
+    }
 
     let proto_nat = match local_nat {
         NatType::Unknown => ProtoNatType::UNKNOWN_NAT,
@@ -113,25 +126,26 @@ pub async fn dial_peer_session(
         id: peer_id.to_owned(),
         nat_type: proto_nat.into(),
         licence_key: licence_key.clone(),
+        token: token.clone(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         ..Default::default()
     });
-    send_rz_tcp(&mut framed, &req).await?;
+    rz.send(&req).await?;
 
     let resp = tokio::time::timeout(
         Duration::from_millis(net_cfg.connect_timeout_ms),
-        recv_rz_tcp(&mut framed),
+        rz.recv_non_kx(),
     )
     .await??;
 
     // Release TCP socket immediately so TCP simultaneous open can reuse `my_local_addr`
-    drop(framed);
+    drop(rz);
 
     match resp.union {
         Some(rendezvous_message::Union::PunchHoleResponse(phr)) => {
             if phr.socket_addr.is_empty() {
                 if !phr.other_failure.is_empty() {
-                    bail!("rendezvous error: {}", phr.other_failure);
+                    bail!("{}", phr.other_failure);
                 }
                 match phr.failure.enum_value() {
                     Ok(punch_hole_response::Failure::LICENSE_MISMATCH) => {
@@ -142,6 +156,9 @@ pub async fn dial_peer_session(
                     }
                     Ok(punch_hole_response::Failure::OFFLINE) => {
                         bail!("Peer '{peer_id}' is currently offline")
+                    }
+                    Ok(punch_hole_response::Failure::LICENSE_OVERUSE) => {
+                        bail!("License overuse (LICENSE_OVERUSE)")
                     }
                     other => bail!("rendezvous punch failed: {other:?}"),
                 }
@@ -171,6 +188,7 @@ pub async fn dial_peer_session(
                         &rz_host_port,
                         peer_id,
                         &licence_key,
+                        &token,
                         fallback_relay,
                     )
                     .await
@@ -179,7 +197,7 @@ pub async fn dial_peer_session(
         }
         Some(rendezvous_message::Union::RelayResponse(rr)) => {
             if !rr.refuse_reason.is_empty() {
-                bail!("relay refused: {}", rr.refuse_reason);
+                bail!("{}", rr.refuse_reason);
             }
             let peer_pk = match rr.union {
                 Some(sunlight_net_proto::rendezvous::relay_response::Union::Pk(ref pk)) => {
@@ -251,11 +269,17 @@ async fn request_and_connect_relay(
     rz_host_port: &str,
     peer_id: &str,
     licence_key: &str,
+    token: &str,
     advertised_relay: Option<String>,
 ) -> Result<PeerSessionRunner> {
     let rz_addr = resolve_first(rz_host_port, 21116).await?;
     let stream = connect_tcp_from_local(rz_addr, None, Duration::from_secs(6)).await?;
-    let mut framed = open_rendezvous_tcp(stream);
+    let mut rz = RendezvousTcp::new(stream);
+    if !licence_key.is_empty() && !token.is_empty() {
+        let _ = rz
+            .try_secure_tcp(licence_key, Duration::from_millis(700))
+            .await?;
+    }
 
     let default_relay_port = parse_port(rz_host_port, 21116).saturating_add(1);
     let uuid = uuid::Uuid::new_v4().to_string();
@@ -271,13 +295,14 @@ async fn request_and_connect_relay(
         relay_server: relay_srv.clone(),
         secure: true,
         licence_key: licence_key.to_owned(),
+        token: token.to_owned(),
         ..Default::default()
     });
-    send_rz_tcp(&mut framed, &req).await?;
+    rz.send(&req).await?;
 
     let resp = tokio::time::timeout(
         Duration::from_millis(net_cfg.connect_timeout_ms),
-        recv_rz_tcp(&mut framed),
+        rz.recv_non_kx(),
     )
     .await??;
 
@@ -285,7 +310,7 @@ async fn request_and_connect_relay(
         bail!("expected RelayResponse from hbbs");
     };
     if !rr.refuse_reason.is_empty() {
-        bail!("relay refused: {}", rr.refuse_reason);
+        bail!("{}", rr.refuse_reason);
     }
     let peer_pk = match rr.union {
         Some(sunlight_net_proto::rendezvous::relay_response::Union::Pk(ref pk)) => {
@@ -322,6 +347,7 @@ async fn connect_hbbr_relay(
     let mut framed = Framed::new(stream, sunlight_net_proto::BytesCodec::new());
     let mut req = RendezvousMessage::new();
     req.set_request_relay(RequestRelay {
+        id: peer_id.to_owned(),
         uuid,
         licence_key: licence_key.to_owned(),
         ..Default::default()

@@ -14,6 +14,7 @@ import WindowsWindowChrome 1.0
 import SunlightHostManager 1.0
 import SunlightNetworkManager 1.0
 import SunlightTrayManager 1.0
+import RustDeskApiManager 1.0
 
 import "theme"
 import "Brand.js" as Brand
@@ -189,6 +190,10 @@ ApplicationWindow {
     function openAddPcDialog(remoteMode) {
         addPcDialog.remotePeerMode = (remoteMode === true)
         addPcDialog.open()
+    }
+
+    function openRustDeskLoginDialog() {
+        rustDeskLoginDialog.open()
     }
 
     function hasHardwareAccelerationChanged() {
@@ -671,6 +676,13 @@ ApplicationWindow {
                             navigateTo("qrc:/gui/HostDashboardView.qml", HostDashboardView)
                         }
                     }
+                }
+
+                HardButton {
+                    text: RustDeskApiManager.loggedIn
+                          ? ((RustDeskApiManager.displayName || RustDeskApiManager.username))
+                          : qsTr("Sign In")
+                    onClicked: window.openRustDeskLoginDialog()
                 }
             }
 
@@ -1303,5 +1315,9 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    RustDeskLoginDialog {
+        id: rustDeskLoginDialog
     }
 }

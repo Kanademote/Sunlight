@@ -223,7 +223,15 @@ impl AgentInner {
         let mut out = RendezvousMessage::new();
         out.set_punch_hole_sent(msg_punch);
         send_rz_tcp(&mut framed, &out).await?;
-        drop(framed);
+        let mut raw_stream = framed.into_inner();
+        let _ = tokio::io::AsyncWriteExt::shutdown(&mut raw_stream).await;
+        let mut drain = [0u8; 256];
+        let _ = tokio::time::timeout(
+            Duration::from_millis(50),
+            tokio::io::AsyncReadExt::read(&mut raw_stream, &mut drain),
+        )
+        .await;
+        drop(raw_stream);
 
         let Some(slot) = TCP_PUNCHES.take() else {
             return Ok(());
@@ -274,7 +282,15 @@ impl AgentInner {
             ..Default::default()
         });
         send_rz_tcp(&mut framed, &out).await?;
-        drop(framed);
+        let mut raw_stream = framed.into_inner();
+        let _ = tokio::io::AsyncWriteExt::shutdown(&mut raw_stream).await;
+        let mut drain = [0u8; 256];
+        let _ = tokio::time::timeout(
+            Duration::from_millis(50),
+            tokio::io::AsyncReadExt::read(&mut raw_stream, &mut drain),
+        )
+        .await;
+        drop(raw_stream);
 
         let listener = bind_reusable_tcp_listener(local_addr)?;
         let inner = self.clone();
@@ -533,6 +549,17 @@ pub async fn start_rendezvous_agent(
                                 pk_confirmed = true;
                                 inner.rendezvous_ok.store(true, Ordering::Relaxed);
                                 info!("Sunlight Peer ID {} registered with {}", identity.formatted_id(), rz_host_port);
+                                // Immediately follow up with RegisterPeer so upstream hbbs populates socket_addr without delay
+                                let mut rp_msg = RendezvousMessage::new();
+                                rp_msg.set_register_peer(RegisterPeer {
+                                    id: identity.id.clone(),
+                                    serial: 0,
+                                    ..Default::default()
+                                });
+                                if let Ok(raw) = rp_msg.write_to_bytes() {
+                                    let _ = sock.send_to(&raw, rz_addr).await;
+                                    last_sent = Instant::now();
+                                }
                             }
                         }
                         Some(rendezvous_message::Union::PunchHole(ph)) => {

@@ -1,10 +1,12 @@
 #include "sunlightnetworkmanager.h"
+#include "rustdeskapi.h"
 #include "sunlighthostmanager.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDir>
 #include <QGuiApplication>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMutexLocker>
@@ -40,6 +42,7 @@ SunlightNetworkManager::SunlightNetworkManager(QObject* parent)
       m_StatusTimer(new QTimer(this))
 {
     loadSettings();
+    m_LastEffectiveApiServer = effectiveApiServer();
     recreateContext();
 
     m_StatusTimer->setInterval(2000);
@@ -77,6 +80,7 @@ void SunlightNetworkManager::loadSettings()
     settings.beginGroup(NET_SETTINGS_GROUP);
     m_RendezvousServer = settings.value("rendezvousServer", QStringLiteral("127.0.0.1:21116")).toString();
     m_RelayServer = settings.value("relayServer").toString();
+    m_ApiServer = settings.value("apiServer").toString();
     m_ServerPublicKey = settings.value("serverPublicKey").toString();
     m_EnableTcpP2p = settings.value("enableTcpP2p", true).toBool();
     m_ForceRelay = settings.value("forceRelay", false).toBool();
@@ -90,11 +94,94 @@ void SunlightNetworkManager::saveSettings()
     settings.beginGroup(NET_SETTINGS_GROUP);
     settings.setValue("rendezvousServer", m_RendezvousServer);
     settings.setValue("relayServer", m_RelayServer);
+    settings.setValue("apiServer", m_ApiServer);
     settings.setValue("serverPublicKey", m_ServerPublicKey);
     settings.setValue("enableTcpP2p", m_EnableTcpP2p);
     settings.setValue("forceRelay", m_ForceRelay);
     settings.setValue("hostPublishEnabled", m_HostPublishEnabled);
     settings.endGroup();
+}
+
+QString SunlightNetworkManager::computeEffectiveApiServer(const QString& apiServer, const QString& rendezvousServer)
+{
+    QString api = apiServer.trimmed();
+    while (api.endsWith(QLatin1Char('/'))) {
+        api.chop(1);
+    }
+    if (!api.isEmpty()) {
+        if (api.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive) &&
+            api.endsWith(QStringLiteral(":21114"))) {
+            api.chop(6);
+        }
+        return api;
+    }
+
+    QString rz = rendezvousServer.trimmed();
+    while (rz.endsWith(QLatin1Char('/'))) {
+        rz.chop(1);
+    }
+    if (rz.isEmpty() ||
+        rz == QStringLiteral("127.0.0.1") ||
+        rz == QStringLiteral("127.0.0.1:21116") ||
+        rz.compare(QStringLiteral("localhost"), Qt::CaseInsensitive) == 0 ||
+        rz.compare(QStringLiteral("localhost:21116"), Qt::CaseInsensitive) == 0) {
+        return QString();
+    }
+
+    QString host = rz;
+    int port = 21116;
+    if (rz.startsWith(QLatin1Char('['))) {
+        const int closeIdx = rz.indexOf(QLatin1Char(']'));
+        if (closeIdx > 1) {
+            host = rz.left(closeIdx + 1);
+            if (closeIdx + 1 < rz.size() && rz.at(closeIdx + 1) == QLatin1Char(':')) {
+                bool ok = false;
+                const int parsed = rz.mid(closeIdx + 2).toInt(&ok);
+                if (ok && parsed > 0) {
+                    port = parsed;
+                }
+            }
+        }
+    } else {
+        const int firstColon = rz.indexOf(QLatin1Char(':'));
+        const int lastColon = rz.lastIndexOf(QLatin1Char(':'));
+        if (lastColon > 0 && firstColon == lastColon) {
+            bool ok = false;
+            const int parsed = rz.mid(lastColon + 1).toInt(&ok);
+            if (ok && parsed > 0) {
+                host = rz.left(lastColon).trimmed();
+                port = parsed;
+            }
+        } else if (rz.contains(QLatin1Char(':'))) {
+            host = QLatin1Char('[') + rz + QLatin1Char(']');
+        }
+    }
+
+    if (host.isEmpty()) {
+        return QString();
+    }
+    const int apiPort = qMax(1, port - 2);
+    return QStringLiteral("http://%1:%2").arg(host).arg(apiPort);
+}
+
+QString SunlightNetworkManager::effectiveApiServer() const
+{
+    return computeEffectiveApiServer(m_ApiServer, m_RendezvousServer);
+}
+
+bool SunlightNetworkManager::isLikelyAuthError(const QString& errorMessage)
+{
+    const QString lower = errorMessage.toLower();
+    return lower.contains(QStringLiteral("not login")) ||
+           lower.contains(QStringLiteral("login")) ||
+           lower.contains(QStringLiteral("unauth")) ||
+           lower.contains(QStringLiteral("token")) ||
+           lower.contains(QStringLiteral("forbidden")) ||
+           lower.contains(QStringLiteral("permission")) ||
+           lower.contains(QStringLiteral("not allowed")) ||
+           lower.contains(QStringLiteral("restricted")) ||
+           errorMessage.contains(QStringLiteral("未登录")) ||
+           errorMessage.contains(QStringLiteral("登录"));
 }
 
 void SunlightNetworkManager::recreateContext()
@@ -136,6 +223,7 @@ void SunlightNetworkManager::recreateContext()
                 const QJsonObject idObj = QJsonDocument::fromJson(QByteArray(buf)).object();
                 m_PeerIdRaw = idObj.value(QStringLiteral("id")).toString();
                 m_PeerIdFormatted = idObj.value(QStringLiteral("formatted_id")).toString();
+                m_DeviceUuidB64 = idObj.value(QStringLiteral("uuid_b64")).toString();
                 m_PublicKey = idObj.value(QStringLiteral("public_key")).toString();
             }
             m_LastError.clear();
@@ -166,6 +254,18 @@ void SunlightNetworkManager::setRelayServer(const QString& server)
     QString trimmed = server.trimmed();
     if (m_RelayServer == trimmed) return;
     m_RelayServer = trimmed;
+    saveSettings();
+    emit configChanged();
+}
+
+void SunlightNetworkManager::setApiServer(const QString& server)
+{
+    QString trimmed = server.trimmed();
+    while (trimmed.endsWith(QLatin1Char('/'))) {
+        trimmed.chop(1);
+    }
+    if (m_ApiServer == trimmed) return;
+    m_ApiServer = trimmed;
     saveSettings();
     emit configChanged();
 }
@@ -211,10 +311,16 @@ void SunlightNetworkManager::setHostPublishEnabled(bool enabled)
 
 void SunlightNetworkManager::applyConfigAndRestart()
 {
+    const QString oldApi = m_LastEffectiveApiServer;
+    const QString newApi = effectiveApiServer();
     saveSettings();
     recreateContext();
     if (m_HostPublishEnabled) {
         startHostPublishing();
+    }
+    m_LastEffectiveApiServer = newApi;
+    if (oldApi != newApi) {
+        emit effectiveApiServerChanged(oldApi, newApi);
     }
 }
 
@@ -224,7 +330,7 @@ QVariantMap SunlightNetworkManager::copyRustDeskServerConfigToClipboard()
     QJsonObject payload;
     payload.insert(QStringLiteral("host"), m_RendezvousServer.trimmed());
     payload.insert(QStringLiteral("relay"), m_RelayServer.trimmed());
-    payload.insert(QStringLiteral("api"), QString());
+    payload.insert(QStringLiteral("api"), m_ApiServer.trimmed());
     payload.insert(QStringLiteral("key"), m_ServerPublicKey.trimmed());
 
     const QByteArray jsonBytes = QJsonDocument(payload).toJson(QJsonDocument::Compact);
@@ -267,6 +373,7 @@ QVariantMap SunlightNetworkManager::importRustDeskServerConfigFromClipboard()
     const QJsonObject obj = QJsonDocument::fromJson(QByteArray(outJson)).object();
     const QString host = obj.value(QStringLiteral("host")).toString().trimmed();
     const QString relay = obj.value(QStringLiteral("relay")).toString().trimmed();
+    const QString api = obj.value(QStringLiteral("api")).toString().trimmed();
     const QString key = obj.value(QStringLiteral("key")).toString().trimmed();
 
     if (host.isEmpty()) {
@@ -274,9 +381,17 @@ QVariantMap SunlightNetworkManager::importRustDeskServerConfigFromClipboard()
         res.insert(QStringLiteral("message"), tr("Imported configuration has an empty ID Server."));
         return res;
     }
+    if (!api.isEmpty() &&
+        !api.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive) &&
+        !api.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)) {
+        res.insert(QStringLiteral("ok"), false);
+        res.insert(QStringLiteral("message"), tr("API Server URL must start with http:// or https://."));
+        return res;
+    }
 
     m_RendezvousServer = host;
     m_RelayServer = relay;
+    m_ApiServer = api;
     m_ServerPublicKey = key;
     saveSettings();
     emit configChanged();
@@ -285,6 +400,52 @@ QVariantMap SunlightNetworkManager::importRustDeskServerConfigFromClipboard()
     res.insert(QStringLiteral("ok"), true);
     res.insert(QStringLiteral("message"), tr("Imported RustDesk server config (ID Server: %1).").arg(host));
     return res;
+}
+
+void SunlightNetworkManager::queryOnlineStatesAsync(const QStringList& peerIds)
+{
+    if (peerIds.isEmpty()) {
+        return;
+    }
+    QJsonArray arr;
+    for (const QString& p : peerIds) {
+        const QString norm = normalizePeerId(p);
+        if (!norm.isEmpty()) {
+            arr.append(norm);
+        }
+    }
+    if (arr.isEmpty()) {
+        return;
+    }
+    const QByteArray payload = QJsonDocument(arr).toJson(QJsonDocument::Compact);
+
+    QThreadPool::globalInstance()->start([this, payload]() {
+        std::shared_ptr<SunlightNetContext> ctx;
+        {
+            QMutexLocker locker(&m_FfiMutex);
+            ctx = m_Ctx;
+        }
+        if (!ctx) {
+            return;
+        }
+        char buf[16384];
+        if (sunlight_net_query_online_states(ctx.get(), payload.constData(), buf, sizeof(buf)) != 0) {
+            return;
+        }
+        const QJsonObject obj = QJsonDocument::fromJson(QByteArray(buf)).object();
+        QVariantMap map;
+        for (const QJsonValue& v : obj.value(QStringLiteral("online")).toArray()) {
+            map.insert(v.toString(), true);
+        }
+        for (const QJsonValue& v : obj.value(QStringLiteral("offline")).toArray()) {
+            map.insert(v.toString(), false);
+        }
+        if (!map.isEmpty()) {
+            QMetaObject::invokeMethod(this, [this, map]() {
+                emit onlineStatesUpdated(map);
+            }, Qt::QueuedConnection);
+        }
+    });
 }
 
 void SunlightNetworkManager::probeNatAsync()
@@ -361,6 +522,10 @@ bool SunlightNetworkManager::connectPeerBlocking(const QString& peerId, Sunlight
 
     QJsonObject req;
     req.insert(QStringLiteral("peer_id"), norm);
+    const QString tok = RustDeskApiManager::instance()->accessToken();
+    if (!tok.isEmpty()) {
+        req.insert(QStringLiteral("token"), tok);
+    }
     req.insert(QStringLiteral("ephemeral"), true);
     const QByteArray reqBytes = QJsonDocument(req).toJson(QJsonDocument::Compact);
 
@@ -382,10 +547,12 @@ bool SunlightNetworkManager::connectPeerBlocking(const QString& peerId, Sunlight
     const int rc = sunlight_net_client_connect(ctx.get(), reqBytes.constData(), buf, sizeof(buf));
     if (rc != 0) {
         const QString err = QString::fromUtf8(sunlight_net_last_error(ctx.get()));
+        const bool mayNeedLogin = isLikelyAuthError(err);
         if (outError) *outError = err;
-        QMetaObject::invokeMethod(this, [this, err]() {
+        QMetaObject::invokeMethod(this, [this, norm, err, mayNeedLogin]() {
             m_LastError = err;
             emit statusChanged();
+            emit peerConnectionError(norm, err, mayNeedLogin);
         }, Qt::QueuedConnection);
         return false;
     }

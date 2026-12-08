@@ -2573,6 +2573,134 @@
             <source>Open Sunlight -&gt; "This PC Host" on the target computer (or click its system tray pairing alert) and enter this 4-digit PIN.</source>
             <translation>请在目标电脑的 Sunlight 中进入「本机主机」面板（或点击系统托盘配对通知）并输入此 4 位 PIN 码完成授权。</translation>
         </message>
+        <message>
+            <source>Failed to connect to remote Peer ID.</source>
+            <translation>无法连接到远程节点 ID。</translation>
+        </message>
+        <message>
+            <source>Sign In</source>
+            <translation>登录</translation>
+        </message>
+        <message>
+            <source>Syncing...</source>
+            <translation>正在同步...</translation>
+        </message>
+        <message>
+            <source>Sync Directory</source>
+            <translation>同步设备目录</translation>
+        </message>
+        <message>
+            <source>+ Add to Book</source>
+            <translation>+ 添加到地址簿</translation>
+        </message>
+        <message>
+            <source>Cloud Directory (%1)</source>
+            <translation>云端设备目录 (%1)</translation>
+        </message>
+        <message>
+            <source>All</source>
+            <translation>全部</translation>
+        </message>
+        <message>
+            <source>Address Book</source>
+            <translation>地址簿</translation>
+        </message>
+        <message>
+            <source>Device Groups</source>
+            <translation>设备组</translation>
+        </message>
+        <message>
+            <source>Search ID / Name / Group...</source>
+            <translation>搜索 ID / 名称 / 设备组...</translation>
+        </message>
+        <message>
+            <source>+ Tag</source>
+            <translation>+ 标签</translation>
+        </message>
+        <message>
+            <source> (RO)</source>
+            <translation> (只读)</translation>
+        </message>
+        <message>
+            <source>All Tags</source>
+            <translation>全部标签</translation>
+        </message>
+        <message>
+            <source>Synchronizing address book and accessible devices...</source>
+            <translation>正在同步地址簿与可访问设备...</translation>
+        </message>
+        <message>
+            <source>No devices match the current filter. Click "+ Add to Book" to save a device, or connect directly by Peer ID.</source>
+            <translation>没有符合当前筛选条件的设备。可点击“+ 添加到地址簿”保存设备，或直接通过节点 ID 连接。</translation>
+        </message>
+        <message>
+            <source>Cloud Device</source>
+            <translation>云端设备</translation>
+        </message>
+        <message>
+            <source>Connect</source>
+            <translation>连接</translation>
+        </message>
+        <message>
+            <source>Edit</source>
+            <translation>编辑</translation>
+        </message>
+        <message>
+            <source>Remove</source>
+            <translation>移除</translation>
+        </message>
+        <message>
+            <source>Remote Connection Notice</source>
+            <translation>远程连接提示</translation>
+        </message>
+        <message>
+            <source>Peer ID: %1</source>
+            <translation>节点 ID：%1</translation>
+        </message>
+        <message>
+            <source>Your RustDesk server may require signing in before initiating remote control sessions.</source>
+            <translation>您的 RustDesk 服务器可能要求登录后才能发起远程控制连接。</translation>
+        </message>
+        <message>
+            <source>Edit Address Book Device</source>
+            <translation>编辑地址簿设备</translation>
+        </message>
+        <message>
+            <source>Add Device to Address Book</source>
+            <translation>添加设备到地址簿</translation>
+        </message>
+        <message>
+            <source>Peer ID</source>
+            <translation>节点 ID</translation>
+        </message>
+        <message>
+            <source>Alias</source>
+            <translation>别名</translation>
+        </message>
+        <message>
+            <source>Optional display name</source>
+            <translation>可选显示名称</translation>
+        </message>
+        <message>
+            <source>Tags (comma separated)</source>
+            <translation>标签（英文逗号分隔）</translation>
+        </message>
+        <message>
+            <source>Note</source>
+            <translation>备注</translation>
+        </message>
+        <message>
+            <source>Optional note</source>
+            <translation>可选备注信息</translation>
+        </message>
+        <message>
+            <source>Add Tag</source>
+            <translation>添加标签</translation>
+        </message>
+        <message>
+            <source>Tag Name</source>
+            <translation>标签名称</translation>
+        </message>
     </context>
     <context>
         <name>PendingPairingTask</name>
@@ -4309,6 +4437,10 @@
             <source>Remote Peer ID (P2P)</source>
             <translation>远程节点 ID (P2P / 中继)</translation>
         </message>
+        <message>
+            <source>Sign In</source>
+            <translation>登录</translation>
+        </message>
     </context>
     <context>
         <name>UsbForwardingEnvironment</name>
@@ -5126,6 +5258,94 @@
             <source>Attempt direct simultaneous TCP hole punching with peer before falling back to hbbr relay.</source>
             <translation>优先尝试与对端发起 TCP 同时打开穿透直连；失败时自动回退到 hbbr 加密中继。</translation>
         </message>
+        <message>
+            <source>Native open-source &amp; Pro RustDesk ID (hbbs), Relay (hbbr), and API server integration with adaptive KeyExchange encryption.</source>
+            <translation>原生集成开源版及 Pro 版 RustDesk ID (hbbs)、中继 (hbbr) 与 API 服务器，支持自适应 KeyExchange 信道加密。</translation>
+        </message>
+        <message>
+            <source>Paste or copy the standard RustDesk server config string to sync ID, Relay, API server, and Key in one click.</source>
+            <translation>一键粘贴或复制标准 RustDesk 服务器配置串，自动同步 ID、中继、API 服务器地址和 Key。</translation>
+        </message>
+        <message>
+            <source>API Server</source>
+            <translation>API 服务器</translation>
+        </message>
+        <message>
+            <source>Effective API URL: %1 (leave blank to derive port -2 / 21114 from ID Server).</source>
+            <translation>当前生效 API 地址：%1（留空则自动按 ID 服务器端口 -2 / 21114 推导）。</translation>
+        </message>
+        <message>
+            <source>Optional URL (e.g. https://api.example.com). Leave blank to derive http://&lt;ID Server&gt;:21114 automatically.</source>
+            <translation>可选地址（如 https://api.example.com）；留空则自动推导为 http://&lt;ID 服务器&gt;:21114。</translation>
+        </message>
+        <message>
+            <source>Paste RustDesk id_ed25519.pub Base64 key; used for -k _ authentication, KeyExchange encryption, and peer verification.</source>
+            <translation>粘贴 RustDesk id_ed25519.pub Base64 公钥，用于 -k _ 鉴权、KeyExchange 信道加密与节点签名校验。</translation>
+        </message>
+        <message>
+            <source>RustDesk Account &amp; Cloud Directory</source>
+            <translation>RustDesk 账号与云端设备目录</translation>
+        </message>
+        <message>
+            <source>Sign in as a controller to sync your Address Book / Device Groups and send auth tokens when connecting. Controlled hosts never require login.</source>
+            <translation>作为主控端登录后可同步云端地址簿 / 设备组并在连接时携带身份令牌；被控端无需登录。</translation>
+        </message>
+        <message>
+            <source>Signed In: %1</source>
+            <translation>已登录：%1</translation>
+        </message>
+        <message>
+            <source>Account Status: Not Signed In</source>
+            <translation>账号状态：未登录</translation>
+        </message>
+        <message>
+            <source>Address Books: %1 · Address Book Peers: %2 · Accessible Group Peers: %3</source>
+            <translation>地址簿：%1 个 · 地址簿设备：%2 台 · 可访问组内设备：%3 台</translation>
+        </message>
+        <message>
+            <source>Signing in is optional unless your server restricts connections to authenticated users.</source>
+            <translation>除非服务器要求鉴权后才能远控，否则无需强制登录。</translation>
+        </message>
+        <message>
+            <source>Sign In</source>
+            <translation>登录</translation>
+        </message>
+        <message>
+            <source>Syncing...</source>
+            <translation>正在同步...</translation>
+        </message>
+        <message>
+            <source>Sync Directory</source>
+            <translation>同步目录</translation>
+        </message>
+        <message>
+            <source>Sign Out</source>
+            <translation>退出登录</translation>
+        </message>
+        <message>
+            <source>Single Sign-On (OIDC)</source>
+            <translation>单点登录 (OIDC)</translation>
+        </message>
+        <message>
+            <source>Waiting for browser authorization (%1)...</source>
+            <translation>正在等待浏览器完成 %1 授权...</translation>
+        </message>
+        <message>
+            <source>Sign in via an identity provider configured on your API server.</source>
+            <translation>通过 API 服务器配置的第三方身份提供商登录。</translation>
+        </message>
+        <message>
+            <source>Cancel SSO</source>
+            <translation>取消单点登录</translation>
+        </message>
+        <message>
+            <source>Account Notice</source>
+            <translation>账号提示</translation>
+        </message>
+        <message>
+            <source>Account Status</source>
+            <translation>账号状态</translation>
+        </message>
     </context>
     <context>
         <name>SunlightHostManager</name>
@@ -5264,6 +5484,10 @@
             <source>Imported RustDesk server config (ID Server: %1).</source>
             <translation>已成功导入 RustDesk 配置并重连（ID 服务器：%1）。</translation>
         </message>
+        <message>
+            <source>API Server URL must start with http:// or https://.</source>
+            <translation>API 服务器地址必须以 http:// 或 https:// 开头。</translation>
+        </message>
     </context>
     <context>
         <name>SunlightTrayManager</name>
@@ -5342,6 +5566,247 @@
         <message>
             <source>%1 is requesting permission to stream from this PC. Click to enter the 4-digit PIN.</source>
             <translation>%1 正请求配对串流此电脑。点击此处进入主界面输入 4 位 PIN 码授权。</translation>
+        </message>
+    </context>
+    <context>
+        <name>RustDeskLoginDialog</name>
+        <message>
+            <source>RustDesk Account</source>
+            <translation>RustDesk 账号</translation>
+        </message>
+        <message>
+            <source>API Server</source>
+            <translation>API 服务器</translation>
+        </message>
+        <message>
+            <source>Not configured (please paste or set ID/API server)</source>
+            <translation>未配置（请粘贴配置或设置 ID / API 服务器）</translation>
+        </message>
+        <message>
+            <source>Paste Config</source>
+            <translation>粘贴配置</translation>
+        </message>
+        <message>
+            <source>Signed in as: %1 (%2)</source>
+            <translation>当前登录：%1 (%2)</translation>
+        </message>
+        <message>
+            <source>Email: %1</source>
+            <translation>邮箱：%1</translation>
+        </message>
+        <message>
+            <source>Syncing...</source>
+            <translation>正在同步...</translation>
+        </message>
+        <message>
+            <source>Sync Directory</source>
+            <translation>同步目录</translation>
+        </message>
+        <message>
+            <source>Sign Out</source>
+            <translation>退出登录</translation>
+        </message>
+        <message>
+            <source>Enter your 6-digit 2FA authenticator code:</source>
+            <translation>请输入 6 位双重验证 (2FA) 动态口令：</translation>
+        </message>
+        <message>
+            <source>Enter the verification code sent to your email:</source>
+            <translation>请输入发送到您邮箱的验证码：</translation>
+        </message>
+        <message>
+            <source>Verify Code</source>
+            <translation>验证并登录</translation>
+        </message>
+        <message>
+            <source>Back</source>
+            <translation>返回</translation>
+        </message>
+        <message>
+            <source>Username</source>
+            <translation>用户名</translation>
+        </message>
+        <message>
+            <source>Account / Email</source>
+            <translation>账号 / 邮箱</translation>
+        </message>
+        <message>
+            <source>Password</source>
+            <translation>密码</translation>
+        </message>
+        <message>
+            <source>Signing In...</source>
+            <translation>正在登录...</translation>
+        </message>
+        <message>
+            <source>Sign In</source>
+            <translation>登录</translation>
+        </message>
+        <message>
+            <source>Refresh Login Options</source>
+            <translation>刷新登录方式</translation>
+        </message>
+        <message>
+            <source>Third-Party / OIDC Single Sign-On</source>
+            <translation>第三方 / OIDC 单点登录</translation>
+        </message>
+        <message>
+            <source>Waiting for browser authorization (%1)...</source>
+            <translation>正在等待浏览器完成 %1 授权...</translation>
+        </message>
+        <message>
+            <source>Open Browser Again</source>
+            <translation>重新打开浏览器</translation>
+        </message>
+        <message>
+            <source>Cancel SSO</source>
+            <translation>取消单点登录</translation>
+        </message>
+    </context>
+    <context>
+        <name>RustDeskApiManager</name>
+        <message>
+            <source>Please enter both username and password.</source>
+            <translation>请输入用户名和密码。</translation>
+        </message>
+        <message>
+            <source>Please configure your ID Server or API Server first.</source>
+            <translation>请先配置 ID 服务器或 API 服务器。</translation>
+        </message>
+        <message>
+            <source>Login failed: %1</source>
+            <translation>登录失败：%1</translation>
+        </message>
+        <message>
+            <source>Server returned empty access token.</source>
+            <translation>服务器返回了空的访问令牌。</translation>
+        </message>
+        <message>
+            <source>Signed in as %1.</source>
+            <translation>已登录为 %1。</translation>
+        </message>
+        <message>
+            <source>Two-factor authentication required. Enter your 6-digit authenticator code.</source>
+            <translation>需要双重验证 (2FA)，请输入 6 位动态口令。</translation>
+        </message>
+        <message>
+            <source>Email verification required. Enter the verification code sent to your email.</source>
+            <translation>需要邮箱验证，请输入发送到您邮箱的验证码。</translation>
+        </message>
+        <message>
+            <source>Unexpected login response type: %1</source>
+            <translation>未知的登录响应类型：%1</translation>
+        </message>
+        <message>
+            <source>Please enter the verification code.</source>
+            <translation>请输入验证码。</translation>
+        </message>
+        <message>
+            <source>Verification failed: %1</source>
+            <translation>验证失败：%1</translation>
+        </message>
+        <message>
+            <source>Failed to start SSO login (%1): %2</source>
+            <translation>无法启动 %1 单点登录：%2</translation>
+        </message>
+        <message>
+            <source>Server returned an incomplete OIDC authorization URL.</source>
+            <translation>服务器返回的 OIDC 授权链接不完整。</translation>
+        </message>
+        <message>
+            <source>Opened browser for %1 login. Waiting for authorization...</source>
+            <translation>已打开浏览器进行 %1 登录，正在等待授权完成...</translation>
+        </message>
+        <message>
+            <source>OIDC login timed out. Please try again.</source>
+            <translation>OIDC 登录超时，请重试。</translation>
+        </message>
+        <message>
+            <source>Session expired. Please sign in again.</source>
+            <translation>登录会话已失效，请重新登录。</translation>
+        </message>
+        <message>
+            <source>Signed out.</source>
+            <translation>已退出登录。</translation>
+        </message>
+        <message>
+            <source>Personal Address Book</source>
+            <translation>个人地址簿</translation>
+        </message>
+        <message>
+            <source>Failed to update address book (HTTP %1)</source>
+            <translation>更新地址簿失败（HTTP %1）</translation>
+        </message>
+        <message>
+            <source>Please enter a valid Peer ID.</source>
+            <translation>请输入有效的节点 ID。</translation>
+        </message>
+        <message>
+            <source>Added device %1 to address book.</source>
+            <translation>已将设备 %1 添加到地址簿。</translation>
+        </message>
+        <message>
+            <source>No writable address book selected.</source>
+            <translation>未选择可写入的地址簿。</translation>
+        </message>
+        <message>
+            <source>Failed to add device to address book (HTTP %1).</source>
+            <translation>添加设备到地址簿失败（HTTP %1）。</translation>
+        </message>
+        <message>
+            <source>Updated device %1.</source>
+            <translation>已更新设备 %1。</translation>
+        </message>
+        <message>
+            <source>Failed to update device (HTTP %1).</source>
+            <translation>更新设备失败（HTTP %1）。</translation>
+        </message>
+        <message>
+            <source>Removed device %1 from address book.</source>
+            <translation>已从地址簿移除设备 %1。</translation>
+        </message>
+        <message>
+            <source>Failed to remove device (HTTP %1).</source>
+            <translation>移除设备失败（HTTP %1）。</translation>
+        </message>
+        <message>
+            <source>Please enter a tag name.</source>
+            <translation>请输入标签名称。</translation>
+        </message>
+        <message>
+            <source>Added tag '%1'.</source>
+            <translation>已添加标签“%1”。</translation>
+        </message>
+        <message>
+            <source>Failed to add tag (HTTP %1).</source>
+            <translation>添加标签失败（HTTP %1）。</translation>
+        </message>
+        <message>
+            <source>Renamed tag to '%1'.</source>
+            <translation>已将标签重命名为“%1”。</translation>
+        </message>
+        <message>
+            <source>Failed to rename tag (HTTP %1).</source>
+            <translation>重命名标签失败（HTTP %1）。</translation>
+        </message>
+        <message>
+            <source>Deleted tag '%1'.</source>
+            <translation>已删除标签“%1”。</translation>
+        </message>
+        <message>
+            <source>Failed to delete tag (HTTP %1).</source>
+            <translation>删除标签失败（HTTP %1）。</translation>
+        </message>
+    </context>
+    <context>
+        <name>PendingSunlightPeerAddTask</name>
+        <message>
+            <source>Invalid Peer ID</source>
+            <translation>无效的节点 ID</translation>
+        </message>
+        <message>
+            <source>Tunnel established, but Sunshine Host Engine on peer %1 is not responding. Make sure Sunlight/Sunshine host is running on that PC.</source>
+            <translation>网络隧道已打通，但节点 %1 上的 Sunshine 主机引擎未响应，请确认被控端已启动 Sunlight / Sunshine 主机服务。</translation>
         </message>
     </context>
 </TS>

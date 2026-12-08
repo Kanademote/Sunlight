@@ -6,12 +6,16 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
+use sunlight_net_proto::crypto::{
+    kx_version_for, EphemeralKeyPair, IdentityKeyPair, KxTranscript, StreamCipher,
+    KX_PARAMS_DOMAIN, KX_VERSION_LATEST,
+};
 use sunlight_net_proto::rendezvous::{
     punch_hole_response, register_pk_response, rendezvous_message, FetchLocalAddr, IdPk,
-    NatType as ProtoNatType, PunchHole, PunchHoleResponse, RegisterPeerResponse,
-    RegisterPkResponse, RendezvousMessage, TestNatResponse,
+    KeyExchange, KxParams, NatType as ProtoNatType, OnlineResponse, PunchHole, PunchHoleResponse,
+    RegisterPeerResponse, RegisterPkResponse, RelayResponse, RendezvousMessage, TestNatResponse,
 };
-use sunlight_net_proto::{check_relay_uuid, AddrMangle, BytesCodec, IdentityKeyPair};
+use sunlight_net_proto::{check_relay_uuid, AddrMangle, BytesCodec};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{mpsc, watch, Mutex};
@@ -22,6 +26,8 @@ pub struct MockServerOptions {
     pub require_key: bool,
     pub same_intranet: bool,
     pub always_relay: bool,
+    pub send_tcp_key_exchange: bool,
+    pub required_token: Option<String>,
 }
 
 impl Default for MockServerOptions {
@@ -30,6 +36,8 @@ impl Default for MockServerOptions {
             require_key: true,
             same_intranet: false,
             always_relay: false,
+            send_tcp_key_exchange: false,
+            required_token: None,
         }
     }
 }
@@ -47,6 +55,8 @@ struct MockState {
     require_key: bool,
     same_intranet: bool,
     always_relay: bool,
+    send_tcp_key_exchange: bool,
+    required_token: Option<String>,
     relay_addr_str: String,
     udp_sock: Arc<UdpSocket>,
     peers: Arc<Mutex<HashMap<String, PeerEntry>>>,
@@ -109,6 +119,8 @@ impl MockRustDeskServer {
             require_key: opts.require_key,
             same_intranet: opts.same_intranet,
             always_relay: opts.always_relay,
+            send_tcp_key_exchange: opts.send_tcp_key_exchange,
+            required_token: opts.required_token,
             relay_addr_str: relay_addr.to_string(),
             udp_sock: udp_sock.clone(),
             peers: Arc::new(Mutex::new(HashMap::new())),
@@ -188,7 +200,9 @@ impl MockRustDeskServer {
                             let Ok((stream, src)) = res else { continue; };
                             let st_c = st.clone();
                             tokio::spawn(async move {
-                                let _ = handle_hbbs_tcp(st_c, stream, src).await;
+                                if let Err(e) = handle_hbbs_tcp(st_c, stream, src).await {
+                                    eprintln!("[mock hbbs tcp err from {src}]: {e:#}");
+                                }
                             });
                         }
                     }
@@ -198,6 +212,7 @@ impl MockRustDeskServer {
 
         // 3. TCP NAT test port
         {
+            let st = state.clone();
             let mut rx = shutdown_rx.clone();
             tasks.push(tokio::spawn(async move {
                 loop {
@@ -205,16 +220,37 @@ impl MockRustDeskServer {
                         _ = rx.changed() => { if *rx.borrow() { break; } }
                         res = nat_listener.accept() => {
                             let Ok((stream, src)) = res else { continue; };
+                            let st_nat = st.clone();
                             tokio::spawn(async move {
                                 let mut framed = Framed::new(stream, BytesCodec::new());
                                 if let Some(Ok(bytes)) = framed.next().await {
                                     if let Ok(msg) = RendezvousMessage::parse_from_bytes(&bytes) {
-                                        if matches!(msg.union, Some(rendezvous_message::Union::TestNatRequest(_))) {
-                                            let mut out = RendezvousMessage::new();
-                                            out.set_test_nat_response(TestNatResponse { port: src.port() as i32, ..Default::default() });
-                                            if let Ok(raw) = out.write_to_bytes() {
-                                                let _ = framed.send(Bytes::from(raw)).await;
+                                        match msg.union {
+                                            Some(rendezvous_message::Union::TestNatRequest(_)) => {
+                                                let mut out = RendezvousMessage::new();
+                                                out.set_test_nat_response(TestNatResponse { port: src.port() as i32, ..Default::default() });
+                                                if let Ok(raw) = out.write_to_bytes() {
+                                                    let _ = framed.send(Bytes::from(raw)).await;
+                                                }
                                             }
+                                            Some(rendezvous_message::Union::OnlineRequest(req)) => {
+                                                let g = st_nat.peers.lock().await;
+                                                let mut states = vec![0u8; (req.peers.len() + 7) / 8];
+                                                for (i, pid) in req.peers.iter().enumerate() {
+                                                    if g.contains_key(pid) {
+                                                        states[i / 8] |= 0x80 >> (i % 8);
+                                                    }
+                                                }
+                                                let mut out = RendezvousMessage::new();
+                                                out.set_online_response(OnlineResponse {
+                                                    states: states.into(),
+                                                    ..Default::default()
+                                                });
+                                                if let Ok(raw) = out.write_to_bytes() {
+                                                    let _ = framed.send(Bytes::from(raw)).await;
+                                                }
+                                            }
+                                            _ => {}
                                         }
                                     }
                                 }
@@ -262,13 +298,83 @@ impl MockRustDeskServer {
     }
 }
 
+async fn send_hbbs_msg(
+    framed: &mut Framed<TcpStream, BytesCodec>,
+    cipher: &mut Option<StreamCipher>,
+    msg: &RendezvousMessage,
+) -> Result<()> {
+    let raw = msg.write_to_bytes()?;
+    let out = if let Some(c) = cipher.as_mut() {
+        c.encrypt(&raw)?
+    } else {
+        raw
+    };
+    framed.send(Bytes::from(out)).await?;
+    Ok(())
+}
+
 async fn handle_hbbs_tcp(state: MockState, stream: TcpStream, src: SocketAddr) -> Result<()> {
     let mut framed = Framed::new(stream, BytesCodec::new());
-    let first = framed
+    let mut cipher: Option<StreamCipher> = None;
+
+    let mut advertised = 0u32;
+    let mut eph_opt = None;
+    if state.send_tcp_key_exchange {
+        let eph = EphemeralKeyPair::generate();
+        let signed_pk = state.keypair.sign_attached(&eph.public)?;
+        advertised = KX_VERSION_LATEST;
+        let params = KxParams {
+            pk: eph.public.to_vec().into(),
+            version: advertised,
+            ..Default::default()
+        };
+        let mut params_payload = Vec::from(KX_PARAMS_DOMAIN);
+        params_payload.extend_from_slice(&params.write_to_bytes()?);
+        let signed_params = state.keypair.sign_attached(&params_payload)?;
+        let mut kx = RendezvousMessage::new();
+        kx.set_key_exchange(KeyExchange {
+            keys: vec![signed_pk.into()],
+            version: advertised,
+            signed_params: signed_params.into(),
+            ..Default::default()
+        });
+        framed.send(Bytes::from(kx.write_to_bytes()?)).await?;
+        eph_opt = Some(eph);
+    }
+
+    let first_frame = framed
         .next()
         .await
         .ok_or_else(|| anyhow::anyhow!("EOF"))??;
-    let msg = RendezvousMessage::parse_from_bytes(&first)?;
+    let first_msg = RendezvousMessage::parse_from_bytes(&first_frame)?;
+    let msg = if let (Some(eph), Some(rendezvous_message::Union::KeyExchange(client_kx))) =
+        (eph_opt.as_ref(), first_msg.union.clone())
+    {
+        if client_kx.keys.len() != 2 {
+            anyhow::bail!("invalid client KeyExchange");
+        }
+        let sym_vec = eph.open_zero_nonce(&client_kx.keys[0], &client_kx.keys[1])?;
+        let sym: [u8; 32] = sym_vec.try_into().map_err(|_| anyhow::anyhow!("bad sym len"))?;
+        let picked = kx_version_for(advertised);
+        let transcript = KxTranscript {
+            initiator_pk: &client_kx.keys[0],
+            responder_pk: &eph.public,
+            advertised,
+            picked,
+        };
+        cipher = Some(StreamCipher::from_negotiated(sym, false, &transcript)?);
+        let mut enc_frame = framed
+            .next()
+            .await
+            .ok_or_else(|| anyhow::anyhow!("EOF after KX"))??;
+        if let Some(c) = cipher.as_mut() {
+            c.decrypt(&mut enc_frame)?;
+        }
+        RendezvousMessage::parse_from_bytes(&enc_frame)?
+    } else {
+        first_msg
+    };
+
     match msg.union {
         Some(rendezvous_message::Union::TestNatRequest(_)) => {
             let mut out = RendezvousMessage::new();
@@ -276,7 +382,7 @@ async fn handle_hbbs_tcp(state: MockState, stream: TcpStream, src: SocketAddr) -
                 port: src.port() as i32,
                 ..Default::default()
             });
-            framed.send(Bytes::from(out.write_to_bytes()?)).await?;
+            send_hbbs_msg(&mut framed, &mut cipher, &out).await?;
         }
         Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
             if !state.key_ok(&ph.licence_key) {
@@ -285,8 +391,19 @@ async fn handle_hbbs_tcp(state: MockState, stream: TcpStream, src: SocketAddr) -
                     failure: punch_hole_response::Failure::LICENSE_MISMATCH.into(),
                     ..Default::default()
                 });
-                framed.send(Bytes::from(out.write_to_bytes()?)).await?;
+                send_hbbs_msg(&mut framed, &mut cipher, &out).await?;
                 return Ok(());
+            }
+            if let Some(expected_tok) = state.required_token.as_deref() {
+                if ph.token.trim() != expected_tok {
+                    let mut out = RendezvousMessage::new();
+                    out.set_punch_hole_response(PunchHoleResponse {
+                        other_failure: "Not login".to_owned(),
+                        ..Default::default()
+                    });
+                    send_hbbs_msg(&mut framed, &mut cipher, &out).await?;
+                    return Ok(());
+                }
             }
             let Some(peer) = state.peers.lock().await.get(&ph.id).cloned() else {
                 let mut out = RendezvousMessage::new();
@@ -294,7 +411,7 @@ async fn handle_hbbs_tcp(state: MockState, stream: TcpStream, src: SocketAddr) -
                     failure: punch_hole_response::Failure::ID_NOT_EXIST.into(),
                     ..Default::default()
                 });
-                framed.send(Bytes::from(out.write_to_bytes()?)).await?;
+                send_hbbs_msg(&mut framed, &mut cipher, &out).await?;
                 return Ok(());
             };
             let (tx, mut rx) = mpsc::unbounded_channel();
@@ -327,7 +444,7 @@ async fn handle_hbbs_tcp(state: MockState, stream: TcpStream, src: SocketAddr) -
                 .await;
 
             if let Ok(Some(reply)) = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await {
-                framed.send(Bytes::from(reply.write_to_bytes()?)).await?;
+                send_hbbs_msg(&mut framed, &mut cipher, &reply).await?;
             }
             state.tcp_punches.lock().await.remove(&src);
         }
@@ -363,6 +480,17 @@ async fn handle_hbbs_tcp(state: MockState, stream: TcpStream, src: SocketAddr) -
             if !state.key_ok(&rr.licence_key) || !check_relay_uuid(&rr.uuid) {
                 return Ok(());
             }
+            if let Some(expected_tok) = state.required_token.as_deref() {
+                if rr.token.trim() != expected_tok {
+                    let mut out = RendezvousMessage::new();
+                    out.set_relay_response(RelayResponse {
+                        refuse_reason: "Not login".to_owned(),
+                        ..Default::default()
+                    });
+                    send_hbbs_msg(&mut framed, &mut cipher, &out).await?;
+                    return Ok(());
+                }
+            }
             let Some(peer) = state.peers.lock().await.get(&rr.id).cloned() else {
                 return Ok(());
             };
@@ -377,7 +505,7 @@ async fn handle_hbbs_tcp(state: MockState, stream: TcpStream, src: SocketAddr) -
                 .send_to(&fwd.write_to_bytes()?, peer.udp_addr)
                 .await;
             if let Ok(Some(reply)) = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await {
-                framed.send(Bytes::from(reply.write_to_bytes()?)).await?;
+                send_hbbs_msg(&mut framed, &mut cipher, &reply).await?;
             }
             state.tcp_punches.lock().await.remove(&src);
         }

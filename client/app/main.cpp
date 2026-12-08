@@ -89,6 +89,7 @@ static QString getStartupApplicationDir(const char* argv0)
 #include "backend/autoupdatechecker.h"
 #include "backend/computermanager.h"
 #include "backend/systemproperties.h"
+#include "backend/rustdeskapi.h"
 #include "backend/sunlighthostmanager.h"
 #include "backend/sunlightnetworkmanager.h"
 #include "backend/sunlighttraymanager.h"
@@ -1388,6 +1389,14 @@ int main(int argc, char *argv[])
                                                              QQmlEngine::CppOwnership);
                                                          return SunlightNetworkManager::instance();
                                                      });
+    qmlRegisterSingletonType<RustDeskApiManager>("RustDeskApiManager", 1, 0,
+                                                 "RustDeskApiManager",
+                                                 [](QQmlEngine*, QJSEngine*) -> QObject* {
+                                                     QQmlEngine::setObjectOwnership(
+                                                         RustDeskApiManager::instance(),
+                                                         QQmlEngine::CppOwnership);
+                                                     return RustDeskApiManager::instance();
+                                                 });
     qmlRegisterSingletonType<SunlightTrayManager>("SunlightTrayManager", 1, 0,
                                                   "SunlightTrayManager",
                                                   [](QQmlEngine*, QJSEngine*) -> QObject* {
