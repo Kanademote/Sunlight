@@ -150,7 +150,7 @@ FocusScope {
 
                 SettingsRow {
                     title: qsTr("This PC Peer ID")
-                    description: qsTr("Rendezvous Server: %1 · NAT Type: %2 · Active Tunnels: %3")
+                    description: qsTr("ID Server (hbbs): %1 · NAT Type: %2 · Active Tunnels: %3")
                                  .arg(SunlightNetworkManager.rendezvousServer)
                                  .arg(SunlightNetworkManager.natType)
                                  .arg(SunlightNetworkManager.incomingPeerCount)
@@ -178,10 +178,10 @@ FocusScope {
                 }
 
                 ToggleRow {
-                    title: qsTr("Publish This PC via Sunlight Network")
+                    title: qsTr("Publish This PC via RustDesk Network")
                     description: SunlightNetworkManager.rendezvousConnected
-                                 ? qsTr("Online and reachable via Peer ID (P2P UDP/TCP + Relay fallback).")
-                                 : qsTr("Register this host with the configured Rendezvous server when enabled.")
+                                 ? qsTr("Online and reachable via Peer ID (P2P TCP + hbbr Relay).")
+                                 : qsTr("Register this host with your configured RustDesk hbbs server when enabled.")
                     checked: SunlightNetworkManager.hostPublishEnabled
                     onToggled: function(val) { SunlightNetworkManager.hostPublishEnabled = val }
                 }

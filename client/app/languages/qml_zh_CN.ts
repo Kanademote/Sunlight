@@ -4828,6 +4828,22 @@
             <source>Start the host engine to view live host logs.</source>
             <translation>启动主机引擎后即可查看实时运行日志。</translation>
         </message>
+        <message>
+            <source>ID Server (hbbs): %1 · NAT Type: %2 · Active Tunnels: %3</source>
+            <translation>ID 服务器 (hbbs): %1 · NAT 类型: %2 · 活动隧道数: %3</translation>
+        </message>
+        <message>
+            <source>Publish This PC via RustDesk Network</source>
+            <translation>通过 RustDesk 网络发布本机主机</translation>
+        </message>
+        <message>
+            <source>Online and reachable via Peer ID (P2P TCP + hbbr Relay).</source>
+            <translation>当前在线，可通过节点 ID 远程连接（支持 P2P TCP 直连与 hbbr 中继）。</translation>
+        </message>
+        <message>
+            <source>Register this host with your configured RustDesk hbbs server when enabled.</source>
+            <translation>开启后将向您配置的开源 RustDesk hbbs 服务器注册并接受远程连接。</translation>
+        </message>
     </context>
     <context>
         <name>SunlightHostSettingsPage</name>
@@ -5046,6 +5062,70 @@
             <source>Apply &amp; Reconnect</source>
             <translation>应用并重连</translation>
         </message>
+        <message>
+            <source>RustDesk Network (hbbs / hbbr)</source>
+            <translation>RustDesk 跨网传输 (hbbs / hbbr)</translation>
+        </message>
+        <message>
+            <source>Native open-source RustDesk ID (hbbs) &amp; Relay (hbbr) transport with P2P TCP hole punching and encrypted hbbr fallback.</source>
+            <translation>原生适配开源版 RustDesk ID (hbbs) 与中继 (hbbr) 协议，支持同局域网直连、P2P TCP 打洞与加密中继回退。</translation>
+        </message>
+        <message>
+            <source>RustDesk Server Config Quick Import / Export</source>
+            <translation>ID / 中继服务器配置一键粘贴与复制</translation>
+        </message>
+        <message>
+            <source>Paste or copy the standard RustDesk server config string to sync ID server, Relay server, and Key in one click.</source>
+            <translation>支持与官方 RustDesk 客户端完全兼容的一键导入导出串，自动同步 ID 服务器、中继服务器与服务器公钥 (Key)。</translation>
+        </message>
+        <message>
+            <source>Paste Config</source>
+            <translation>粘贴配置</translation>
+        </message>
+        <message>
+            <source>Copy Config</source>
+            <translation>复制配置</translation>
+        </message>
+        <message>
+            <source>Configuration Updated</source>
+            <translation>服务器配置已同步</translation>
+        </message>
+        <message>
+            <source>Import / Export Notice</source>
+            <translation>配置导入 / 导出提示</translation>
+        </message>
+        <message>
+            <source>ID Server (hbbs)</source>
+            <translation>ID 服务器 (hbbs)</translation>
+        </message>
+        <message>
+            <source>Host and optional port of your RustDesk hbbs server (default port 21116).</source>
+            <translation>填写您自部署的开源 RustDesk hbbs 服务器域名或 IP（可选端口，默认 21116）。</translation>
+        </message>
+        <message>
+            <source>Optional override; leave blank to use the relay advertised by hbbs (default port +1 / 21117).</source>
+            <translation>可选覆盖地址；留空时使用 hbbs 下发的中继地址（默认端口 +1，即 21117）。</translation>
+        </message>
+        <message>
+            <source>Key (Server Public Key)</source>
+            <translation>Key（服务器公钥）</translation>
+        </message>
+        <message>
+            <source>Paste RustDesk id_ed25519.pub Base64 key; used for -k _ authentication and peer verification.</source>
+            <translation>填写 RustDesk 服务端的 id_ed25519.pub Base64 公钥；用于开启 -k _ 时的鉴权及节点签名校验。</translation>
+        </message>
+        <message>
+            <source>Optional Base64 Key</source>
+            <translation>可选 Base64 公钥</translation>
+        </message>
+        <message>
+            <source>Enable P2P TCP Hole Punching</source>
+            <translation>启用 P2P TCP 打洞直连</translation>
+        </message>
+        <message>
+            <source>Attempt direct simultaneous TCP hole punching with peer before falling back to hbbr relay.</source>
+            <translation>优先尝试与对端发起 TCP 同时打开穿透直连；失败时自动回退到 hbbr 加密中继。</translation>
+        </message>
     </context>
     <context>
         <name>SunlightHostManager</name>
@@ -5159,6 +5239,30 @@
         <message>
             <source>Network configuration changed during connection</source>
             <translation>连接过程中网络配置发生变更</translation>
+        </message>
+        <message>
+            <source>Failed to encode RustDesk server configuration.</source>
+            <translation>生成 RustDesk 服务器配置串失败。</translation>
+        </message>
+        <message>
+            <source>Copied RustDesk server configuration string to clipboard.</source>
+            <translation>已复制 RustDesk 服务器配置串到剪贴板。</translation>
+        </message>
+        <message>
+            <source>Clipboard is empty.</source>
+            <translation>剪贴板为空，请先复制 RustDesk 服务器配置。</translation>
+        </message>
+        <message>
+            <source>Clipboard text is not a valid RustDesk server configuration.</source>
+            <translation>剪贴板内容不是有效的 RustDesk 服务器配置。</translation>
+        </message>
+        <message>
+            <source>Imported configuration has an empty ID Server.</source>
+            <translation>导入的配置缺少 ID 服务器地址。</translation>
+        </message>
+        <message>
+            <source>Imported RustDesk server config (ID Server: %1).</source>
+            <translation>已成功导入 RustDesk 配置并重连（ID 服务器：%1）。</translation>
         </message>
     </context>
     <context>

@@ -12,10 +12,19 @@ Column {
     width: parent ? parent.width : 0
     spacing: Theme.spaceLg
 
+    property string importFeedbackText: ""
+    property bool importFeedbackOk: false
+
+    function syncFieldsFromManager() {
+        rzField.text = SunlightNetworkManager.rendezvousServer
+        relayField.text = SunlightNetworkManager.relayServer
+        keyField.text = SunlightNetworkManager.serverPublicKey
+    }
+
     SettingsCard {
         searchCategory: "sunlight_network"
-        title: qsTr("Sunlight Non-LAN P2P & Relay Network")
-        subtitle: qsTr("RustDesk-compatible Rendezvous (hbbs) & Relay (hbbr) transport with Dual-Plane zero-HoL UDP video/audio streaming.")
+        title: qsTr("RustDesk Network (hbbs / hbbr)")
+        subtitle: qsTr("Native open-source RustDesk ID (hbbs) & Relay (hbbr) transport with P2P TCP hole punching and encrypted hbbr fallback.")
 
         SettingsRow {
             title: qsTr("Local Peer ID & Identity Key")
@@ -32,14 +41,55 @@ Column {
         }
 
         SettingsRow {
-            title: qsTr("Rendezvous Server (hbbs / sunlight-server)")
+            title: qsTr("RustDesk Server Config Quick Import / Export")
+            searchKeywords: "rustdesk server config import export copy paste clipboard"
+            description: qsTr("Paste or copy the standard RustDesk server config string to sync ID server, Relay server, and Key in one click.")
+
+            RowLayout {
+                spacing: Theme.spaceSm
+
+                HardButton {
+                    primary: true
+                    text: qsTr("Paste Config")
+                    onClicked: {
+                        var r = SunlightNetworkManager.importRustDeskServerConfigFromClipboard()
+                        networkSettingsPage.importFeedbackOk = (r.ok === true)
+                        networkSettingsPage.importFeedbackText = r.message || ""
+                        if (r.ok) {
+                            networkSettingsPage.syncFieldsFromManager()
+                        }
+                    }
+                }
+
+                HardButton {
+                    text: qsTr("Copy Config")
+                    onClicked: {
+                        SunlightNetworkManager.rendezvousServer = rzField.text
+                        SunlightNetworkManager.relayServer = relayField.text
+                        SunlightNetworkManager.serverPublicKey = keyField.text
+                        var r = SunlightNetworkManager.copyRustDeskServerConfigToClipboard()
+                        networkSettingsPage.importFeedbackOk = (r.ok === true)
+                        networkSettingsPage.importFeedbackText = r.message || ""
+                    }
+                }
+            }
+        }
+
+        SettingsRow {
+            applicable: networkSettingsPage.importFeedbackText !== ""
+            title: networkSettingsPage.importFeedbackOk ? qsTr("Configuration Updated") : qsTr("Import / Export Notice")
+            description: networkSettingsPage.importFeedbackText
+        }
+
+        SettingsRow {
+            title: qsTr("ID Server (hbbs)")
             searchKeywords: "rendezvous server hbbs id server"
-            description: qsTr("Host and port of the signaling server (default port 21116).")
+            description: qsTr("Host and optional port of your RustDesk hbbs server (default port 21116).")
 
             HardTextField {
                 id: rzField
                 text: SunlightNetworkManager.rendezvousServer
-                placeholderText: "127.0.0.1:21116"
+                placeholderText: "id.example.com:21116"
                 Layout.preferredWidth: 240
                 onEditingFinished: SunlightNetworkManager.rendezvousServer = text
             }
@@ -48,7 +98,7 @@ Column {
         SettingsRow {
             title: qsTr("Relay Server (hbbr)")
             searchKeywords: "relay server hbbr"
-            description: qsTr("Optional override; leave blank to use the relay advertised by the rendezvous server (port 21117).")
+            description: qsTr("Optional override; leave blank to use the relay advertised by hbbs (default port +1 / 21117).")
 
             HardTextField {
                 id: relayField
@@ -60,46 +110,23 @@ Column {
         }
 
         SettingsRow {
-            title: qsTr("Server Public Key")
-            searchKeywords: "server public key verification"
-            description: qsTr("Base64 Ed25519 key from sunlight-server / hbbs id_ed25519.pub for end-to-end peer verification.")
+            title: qsTr("Key (Server Public Key)")
+            searchKeywords: "server public key licence_key rustdesk -k"
+            description: qsTr("Paste RustDesk id_ed25519.pub Base64 key; used for -k _ authentication and peer verification.")
 
             HardTextField {
                 id: keyField
                 text: SunlightNetworkManager.serverPublicKey
-                placeholderText: qsTr("Optional base64 key")
+                placeholderText: qsTr("Optional Base64 Key")
                 Layout.preferredWidth: 280
                 onEditingFinished: SunlightNetworkManager.serverPublicKey = text
             }
         }
 
-        SettingsRow {
-            title: qsTr("Server Access Token")
-            searchKeywords: "access token auth security"
-            description: qsTr("Shared secret required when your sunlight-server enables --access-token authentication.")
-
-            HardTextField {
-                id: tokenField
-                text: SunlightNetworkManager.accessToken
-                echoMode: TextInput.Password
-                placeholderText: qsTr("Optional access token")
-                Layout.preferredWidth: 280
-                onEditingFinished: SunlightNetworkManager.accessToken = text
-            }
-        }
-
         ToggleRow {
-            title: qsTr("Enable P2P UDP Hole Punching (Dual-Plane)")
-            searchKeywords: "p2p udp dual plane hole punch"
-            description: qsTr("Recommended: sends video/audio/ENet as raw AEAD UDP datagrams with zero head-of-line blocking.")
-            checked: SunlightNetworkManager.enableUdpP2p
-            onToggled: function(val) { SunlightNetworkManager.enableUdpP2p = val }
-        }
-
-        ToggleRow {
-            title: qsTr("Enable P2P TCP Hole Punching Fallback")
+            title: qsTr("Enable P2P TCP Hole Punching")
             searchKeywords: "p2p tcp hole punch"
-            description: qsTr("Attempt simultaneous TCP open concurrently when UDP hole punching is blocked.")
+            description: qsTr("Attempt direct simultaneous TCP hole punching with peer before falling back to hbbr relay.")
             checked: SunlightNetworkManager.enableTcpP2p
             onToggled: function(val) { SunlightNetworkManager.enableTcpP2p = val }
         }
@@ -110,24 +137,6 @@ Column {
             description: qsTr("Bypass direct P2P hole punching and route all encrypted traffic through hbbr.")
             checked: SunlightNetworkManager.forceRelay
             onToggled: function(val) { SunlightNetworkManager.forceRelay = val }
-        }
-
-        SettingsRow {
-            title: qsTr("Relay Fallback Delay (ms)")
-            searchKeywords: "relay fallback delay"
-            description: qsTr("Hold relay results for this duration while waiting for direct P2P hole punching to complete.")
-
-            HardTextField {
-                id: delayField
-                text: String(SunlightNetworkManager.relayFallbackDelayMs)
-                Layout.preferredWidth: 100
-                onEditingFinished: {
-                    var v = parseInt(text)
-                    if (!isNaN(v)) {
-                        SunlightNetworkManager.relayFallbackDelayMs = v
-                    }
-                }
-            }
         }
 
         SettingsRow {
@@ -150,11 +159,6 @@ Column {
                         SunlightNetworkManager.rendezvousServer = rzField.text
                         SunlightNetworkManager.relayServer = relayField.text
                         SunlightNetworkManager.serverPublicKey = keyField.text
-                        SunlightNetworkManager.accessToken = tokenField.text
-                        var d = parseInt(delayField.text)
-                        if (!isNaN(d)) {
-                            SunlightNetworkManager.relayFallbackDelayMs = d
-                        }
                         SunlightNetworkManager.applyConfigAndRestart()
                     }
                 }

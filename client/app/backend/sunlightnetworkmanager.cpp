@@ -1,15 +1,17 @@
 #include "sunlightnetworkmanager.h"
 #include "sunlighthostmanager.h"
-#include "dpapisecret.h"
 
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDir>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMutexLocker>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QThreadPool>
+#include <QVariantMap>
 
 namespace {
 constexpr const char* NET_SETTINGS_GROUP = "SunlightNetwork";
@@ -76,15 +78,8 @@ void SunlightNetworkManager::loadSettings()
     m_RendezvousServer = settings.value("rendezvousServer", QStringLiteral("127.0.0.1:21116")).toString();
     m_RelayServer = settings.value("relayServer").toString();
     m_ServerPublicKey = settings.value("serverPublicKey").toString();
-    bool legacyToken = false;
-    m_AccessToken = SunlightSecret::unprotectSecret(settings.value("accessToken").toString(), &legacyToken);
-    if (legacyToken && !m_AccessToken.isEmpty()) {
-        settings.setValue("accessToken", SunlightSecret::protectSecret(m_AccessToken));
-    }
-    m_EnableUdpP2p = settings.value("enableUdpP2p", true).toBool();
     m_EnableTcpP2p = settings.value("enableTcpP2p", true).toBool();
     m_ForceRelay = settings.value("forceRelay", false).toBool();
-    m_RelayFallbackDelayMs = qBound(0, settings.value("relayFallbackDelayMs", 2500).toInt(), 15000);
     m_HostPublishEnabled = settings.value("hostPublishEnabled", false).toBool();
     settings.endGroup();
 }
@@ -96,11 +91,8 @@ void SunlightNetworkManager::saveSettings()
     settings.setValue("rendezvousServer", m_RendezvousServer);
     settings.setValue("relayServer", m_RelayServer);
     settings.setValue("serverPublicKey", m_ServerPublicKey);
-    settings.setValue("accessToken", SunlightSecret::protectSecret(m_AccessToken));
-    settings.setValue("enableUdpP2p", m_EnableUdpP2p);
     settings.setValue("enableTcpP2p", m_EnableTcpP2p);
     settings.setValue("forceRelay", m_ForceRelay);
-    settings.setValue("relayFallbackDelayMs", m_RelayFallbackDelayMs);
     settings.setValue("hostPublishEnabled", m_HostPublishEnabled);
     settings.endGroup();
 }
@@ -110,20 +102,15 @@ void SunlightNetworkManager::recreateContext()
     QJsonObject cfg;
     cfg.insert(QStringLiteral("identity_path"), identityFilePath());
     cfg.insert(QStringLiteral("rendezvous_server"), m_RendezvousServer);
-    cfg.insert(QStringLiteral("nat_test_port"), 21115);
+    cfg.insert(QStringLiteral("nat_test_port"), 0);
     if (!m_RelayServer.trimmed().isEmpty()) {
         cfg.insert(QStringLiteral("relay_server"), m_RelayServer.trimmed());
     }
     if (!m_ServerPublicKey.trimmed().isEmpty()) {
         cfg.insert(QStringLiteral("server_public_key"), m_ServerPublicKey.trimmed());
     }
-    if (!m_AccessToken.trimmed().isEmpty()) {
-        cfg.insert(QStringLiteral("access_token"), m_AccessToken.trimmed());
-    }
-    cfg.insert(QStringLiteral("enable_udp_p2p"), m_EnableUdpP2p);
     cfg.insert(QStringLiteral("enable_tcp_p2p"), m_EnableTcpP2p);
     cfg.insert(QStringLiteral("force_relay"), m_ForceRelay);
-    cfg.insert(QStringLiteral("relay_fallback_delay_ms"), m_RelayFallbackDelayMs);
 
     const QByteArray cfgBytes = QJsonDocument(cfg).toJson(QJsonDocument::Compact);
 
@@ -192,23 +179,6 @@ void SunlightNetworkManager::setServerPublicKey(const QString& key)
     emit configChanged();
 }
 
-void SunlightNetworkManager::setAccessToken(const QString& token)
-{
-    QString trimmed = token.trimmed();
-    if (m_AccessToken == trimmed) return;
-    m_AccessToken = trimmed;
-    saveSettings();
-    emit configChanged();
-}
-
-void SunlightNetworkManager::setEnableUdpP2p(bool enabled)
-{
-    if (m_EnableUdpP2p == enabled) return;
-    m_EnableUdpP2p = enabled;
-    saveSettings();
-    emit configChanged();
-}
-
 void SunlightNetworkManager::setEnableTcpP2p(bool enabled)
 {
     if (m_EnableTcpP2p == enabled) return;
@@ -221,15 +191,6 @@ void SunlightNetworkManager::setForceRelay(bool enabled)
 {
     if (m_ForceRelay == enabled) return;
     m_ForceRelay = enabled;
-    saveSettings();
-    emit configChanged();
-}
-
-void SunlightNetworkManager::setRelayFallbackDelayMs(int delayMs)
-{
-    int clamped = qBound(0, delayMs, 15000);
-    if (m_RelayFallbackDelayMs == clamped) return;
-    m_RelayFallbackDelayMs = clamped;
     saveSettings();
     emit configChanged();
 }
@@ -255,6 +216,75 @@ void SunlightNetworkManager::applyConfigAndRestart()
     if (m_HostPublishEnabled) {
         startHostPublishing();
     }
+}
+
+QVariantMap SunlightNetworkManager::copyRustDeskServerConfigToClipboard()
+{
+    QVariantMap res;
+    QJsonObject payload;
+    payload.insert(QStringLiteral("host"), m_RendezvousServer.trimmed());
+    payload.insert(QStringLiteral("relay"), m_RelayServer.trimmed());
+    payload.insert(QStringLiteral("api"), QString());
+    payload.insert(QStringLiteral("key"), m_ServerPublicKey.trimmed());
+
+    const QByteArray jsonBytes = QJsonDocument(payload).toJson(QJsonDocument::Compact);
+    char outBuf[4096];
+    if (sunlight_net_encode_server_config(jsonBytes.constData(), outBuf, sizeof(outBuf)) != 0) {
+        res.insert(QStringLiteral("ok"), false);
+        res.insert(QStringLiteral("message"), tr("Failed to encode RustDesk server configuration."));
+        return res;
+    }
+
+    const QString encoded = QString::fromUtf8(outBuf);
+    if (QClipboard* cb = QGuiApplication::clipboard()) {
+        cb->setText(encoded);
+    }
+    res.insert(QStringLiteral("ok"), true);
+    res.insert(QStringLiteral("encoded"), encoded);
+    res.insert(QStringLiteral("message"), tr("Copied RustDesk server configuration string to clipboard."));
+    return res;
+}
+
+QVariantMap SunlightNetworkManager::importRustDeskServerConfigFromClipboard()
+{
+    QVariantMap res;
+    QClipboard* cb = QGuiApplication::clipboard();
+    const QString text = cb ? cb->text().trimmed() : QString();
+    if (text.isEmpty()) {
+        res.insert(QStringLiteral("ok"), false);
+        res.insert(QStringLiteral("message"), tr("Clipboard is empty."));
+        return res;
+    }
+
+    const QByteArray inBytes = text.toUtf8();
+    char outJson[4096];
+    if (sunlight_net_decode_server_config(inBytes.constData(), outJson, sizeof(outJson)) != 0) {
+        res.insert(QStringLiteral("ok"), false);
+        res.insert(QStringLiteral("message"), tr("Clipboard text is not a valid RustDesk server configuration."));
+        return res;
+    }
+
+    const QJsonObject obj = QJsonDocument::fromJson(QByteArray(outJson)).object();
+    const QString host = obj.value(QStringLiteral("host")).toString().trimmed();
+    const QString relay = obj.value(QStringLiteral("relay")).toString().trimmed();
+    const QString key = obj.value(QStringLiteral("key")).toString().trimmed();
+
+    if (host.isEmpty()) {
+        res.insert(QStringLiteral("ok"), false);
+        res.insert(QStringLiteral("message"), tr("Imported configuration has an empty ID Server."));
+        return res;
+    }
+
+    m_RendezvousServer = host;
+    m_RelayServer = relay;
+    m_ServerPublicKey = key;
+    saveSettings();
+    emit configChanged();
+    applyConfigAndRestart();
+
+    res.insert(QStringLiteral("ok"), true);
+    res.insert(QStringLiteral("message"), tr("Imported RustDesk server config (ID Server: %1).").arg(host));
+    return res;
 }
 
 void SunlightNetworkManager::probeNatAsync()
@@ -332,9 +362,6 @@ bool SunlightNetworkManager::connectPeerBlocking(const QString& peerId, Sunlight
     QJsonObject req;
     req.insert(QStringLiteral("peer_id"), norm);
     req.insert(QStringLiteral("ephemeral"), true);
-    if (!m_AccessToken.trimmed().isEmpty()) {
-        req.insert(QStringLiteral("token"), m_AccessToken.trimmed());
-    }
     const QByteArray reqBytes = QJsonDocument(req).toJson(QJsonDocument::Compact);
 
     std::shared_ptr<SunlightNetContext> ctx;

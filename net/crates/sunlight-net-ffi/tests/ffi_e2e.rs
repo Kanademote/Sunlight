@@ -1,35 +1,61 @@
 use serde_json::Value;
 use std::ffi::{CStr, CString};
-use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
+use sunlight_net_core::mock_rustdesk_server::{MockRustDeskServer, MockServerOptions};
 use sunlight_net_ffi::{
     sunlight_net_client_connect, sunlight_net_client_disconnect, sunlight_net_client_stats,
-    sunlight_net_create, sunlight_net_destroy, sunlight_net_get_identity, sunlight_net_host_start,
+    sunlight_net_create, sunlight_net_decode_server_config, sunlight_net_destroy,
+    sunlight_net_encode_server_config, sunlight_net_get_identity, sunlight_net_host_start,
     sunlight_net_host_status, sunlight_net_host_stop, sunlight_net_probe_nat,
 };
-use sunlight_server::{start_server, ServerConfig};
 
 #[test]
-fn ffi_full_lifecycle_e2e() {
+fn ffi_full_lifecycle_e2e_oss_rustdesk() {
     let rt = tokio::runtime::Runtime::new().unwrap();
-    let server = rt
-        .block_on(start_server(ServerConfig {
-            bind_ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
-            rendezvous_port: 0,
-            nat_test_port: 0,
-            relay_port: 0,
-            disable_lan_shortcut: true,
-            ..Default::default()
+    let srv = rt
+        .block_on(MockRustDeskServer::start(MockServerOptions {
+            require_key: true,
+            same_intranet: false,
+            always_relay: false,
         }))
         .unwrap();
 
+    let raw_cfg = CString::new(
+        serde_json::json!({
+            "host": srv.rz_addr.to_string(),
+            "relay": srv.relay_addr.to_string(),
+            "api": "",
+            "key": srv.server_pk_b64
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut str_buf = vec![0 as std::os::raw::c_char; 4096];
+    unsafe {
+        assert_eq!(
+            sunlight_net_encode_server_config(raw_cfg.as_ptr(), str_buf.as_mut_ptr(), str_buf.len()),
+            0
+        );
+        let encoded = CStr::from_ptr(str_buf.as_ptr()).to_str().unwrap().to_owned();
+        let enc_c = CString::new(encoded).unwrap();
+        assert_eq!(
+            sunlight_net_decode_server_config(enc_c.as_ptr(), str_buf.as_mut_ptr(), str_buf.len()),
+            0
+        );
+        let dec: Value =
+            serde_json::from_str(CStr::from_ptr(str_buf.as_ptr()).to_str().unwrap()).unwrap();
+        assert_eq!(dec["host"].as_str().unwrap(), srv.rz_addr.to_string());
+        assert_eq!(dec["relay"].as_str().unwrap(), srv.relay_addr.to_string());
+        assert_eq!(dec["key"].as_str().unwrap(), srv.server_pk_b64);
+    }
+
     let cfg = serde_json::json!({
-        "rendezvous_server": server.rendezvous_addr.unwrap().to_string(),
-        "nat_test_port": server.nat_test_addr.unwrap().port(),
-        "relay_server": server.advertised_relay,
-        "server_public_key": server.server_pk_b64,
-        "enable_udp_p2p": true,
-        "enable_tcp_p2p": false
+        "rendezvous_server": srv.rz_addr.to_string(),
+        "nat_test_port": srv.nat_addr.port(),
+        "relay_server": srv.relay_addr.to_string(),
+        "server_public_key": srv.server_pk_b64,
+        "enable_tcp_p2p": true,
+        "force_relay": false
     });
     let cfg_c = CString::new(cfg.to_string()).unwrap();
 
@@ -40,16 +66,25 @@ fn ffi_full_lifecycle_e2e() {
         assert!(!client_ctx.is_null());
 
         let mut buf = vec![0 as std::os::raw::c_char; 4096];
-        assert_eq!(sunlight_net_get_identity(host_ctx, buf.as_mut_ptr(), buf.len()), 0);
+        assert_eq!(
+            sunlight_net_get_identity(host_ctx, buf.as_mut_ptr(), buf.len()),
+            0
+        );
         let id_val: Value =
             serde_json::from_str(CStr::from_ptr(buf.as_ptr()).to_str().unwrap()).unwrap();
         let peer_id = id_val["id"].as_str().unwrap().to_owned();
 
-        assert_eq!(sunlight_net_probe_nat(client_ctx, buf.as_mut_ptr(), buf.len()), 0);
+        assert_eq!(
+            sunlight_net_probe_nat(client_ctx, buf.as_mut_ptr(), buf.len()),
+            0
+        );
 
         assert_eq!(sunlight_net_host_start(host_ctx, std::ptr::null()), 0);
         for _ in 0..40 {
-            assert_eq!(sunlight_net_host_status(host_ctx, buf.as_mut_ptr(), buf.len()), 0);
+            assert_eq!(
+                sunlight_net_host_status(host_ctx, buf.as_mut_ptr(), buf.len()),
+                0
+            );
             let st: Value =
                 serde_json::from_str(CStr::from_ptr(buf.as_ptr()).to_str().unwrap()).unwrap();
             if st["rendezvous_connected"].as_bool() == Some(true) {
@@ -69,7 +104,7 @@ fn ffi_full_lifecycle_e2e() {
         let ep: Value =
             serde_json::from_str(CStr::from_ptr(buf.as_ptr()).to_str().unwrap()).unwrap();
         let tunnel_id = ep["tunnel_id"].as_u64().unwrap();
-        assert_eq!(ep["transport_mode"].as_str().unwrap(), "p2p_udp");
+        assert_eq!(ep["transport_mode"].as_str().unwrap(), "p2p_tcp");
 
         assert_eq!(
             sunlight_net_client_stats(client_ctx, tunnel_id, buf.as_mut_ptr(), buf.len()),
@@ -82,5 +117,5 @@ fn ffi_full_lifecycle_e2e() {
         sunlight_net_destroy(host_ctx);
     }
 
-    rt.block_on(server.shutdown());
+    rt.block_on(srv.shutdown());
 }

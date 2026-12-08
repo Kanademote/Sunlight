@@ -16,4 +16,4 @@ sunlight-net-core = { path = "../sunlight-net-core" }
 tokio.workspace = true
 
 [dev-dependencies]
-sunlight-server = { path = "../sunlight-server" }
+sunlight-net-core = { path = "../sunlight-net-core", features = ["test-support"] }

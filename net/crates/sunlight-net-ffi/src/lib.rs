@@ -7,8 +7,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use sunlight_net_core::{
-    dial_peer_bridge, start_rendezvous_agent, test_nat_type, ClientBridge, DialOptions,
-    HostBridgeConfig, NatType, NetworkConfig, PeerIdentity, PortMode, RendezvousAgentHandle,
+    decode_rustdesk_server_config, dial_peer_bridge, encode_rustdesk_server_config,
+    start_rendezvous_agent, test_nat_type, ClientBridge, DialOptions, HostBridgeConfig, NatType,
+    NetworkConfig, PeerIdentity, PortMode, RendezvousAgentHandle, RustDeskServerConfig,
 };
 use tokio::runtime::{Builder as RuntimeBuilder, Runtime};
 
@@ -25,17 +26,9 @@ struct FfiCreateConfig {
     #[serde(default)]
     server_public_key: Option<String>,
     #[serde(default)]
-    access_token: Option<String>,
-    #[serde(default)]
-    enable_udp_p2p: Option<bool>,
-    #[serde(default)]
     enable_tcp_p2p: Option<bool>,
     #[serde(default)]
-    enable_ipv6_p2p: Option<bool>,
-    #[serde(default)]
     force_relay: Option<bool>,
-    #[serde(default)]
-    relay_fallback_delay_ms: Option<u64>,
     #[serde(default)]
     connect_timeout_ms: Option<u64>,
 }
@@ -49,8 +42,6 @@ struct FfiDialRequest {
     ephemeral: bool,
     #[serde(default)]
     base_port: Option<u16>,
-    #[serde(default)]
-    token: String,
 }
 
 fn default_true() -> bool {
@@ -106,16 +97,11 @@ unsafe fn read_opt_cstr(ptr: *const c_char) -> Result<Option<String>> {
     Ok(Some(s.to_owned()))
 }
 
-unsafe fn write_json_out<T: Serialize>(
-    val: &T,
-    out_buf: *mut c_char,
-    out_cap: usize,
-) -> Result<()> {
+unsafe fn write_str_out(text: &str, out_buf: *mut c_char, out_cap: usize) -> Result<()> {
     if out_buf.is_null() || out_cap == 0 {
         anyhow::bail!("output buffer is null or empty");
     }
-    let json = serde_json::to_string(val)?;
-    let bytes = json.as_bytes();
+    let bytes = text.as_bytes();
     if bytes.len() + 1 > out_cap {
         anyhow::bail!(
             "output buffer too small: needed {}, got {}",
@@ -126,6 +112,15 @@ unsafe fn write_json_out<T: Serialize>(
     std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf as *mut u8, bytes.len());
     *out_buf.add(bytes.len()) = 0;
     Ok(())
+}
+
+unsafe fn write_json_out<T: Serialize>(
+    val: &T,
+    out_buf: *mut c_char,
+    out_cap: usize,
+) -> Result<()> {
+    let json = serde_json::to_string(val)?;
+    write_str_out(&json, out_buf, out_cap)
 }
 
 #[no_mangle]
@@ -147,21 +142,11 @@ pub unsafe extern "C" fn sunlight_net_create(config_json: *const c_char) -> *mut
         }
         net_cfg.relay_server = parsed.relay_server.filter(|s| !s.trim().is_empty());
         net_cfg.server_public_key = parsed.server_public_key.filter(|s| !s.trim().is_empty());
-        net_cfg.access_token = parsed.access_token.filter(|s| !s.trim().is_empty());
-        if let Some(v) = parsed.enable_udp_p2p {
-            net_cfg.enable_udp_p2p = v;
-        }
         if let Some(v) = parsed.enable_tcp_p2p {
             net_cfg.enable_tcp_p2p = v;
         }
-        if let Some(v) = parsed.enable_ipv6_p2p {
-            net_cfg.enable_ipv6_p2p = v;
-        }
         if let Some(v) = parsed.force_relay {
             net_cfg.force_relay = v;
-        }
-        if let Some(v) = parsed.relay_fallback_delay_ms {
-            net_cfg.relay_fallback_delay_ms = v;
         }
         if let Some(v) = parsed.connect_timeout_ms {
             net_cfg.connect_timeout_ms = v;
@@ -246,6 +231,37 @@ pub unsafe extern "C" fn sunlight_net_get_identity(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn sunlight_net_encode_server_config(
+    config_json: *const c_char,
+    out_str: *mut c_char,
+    out_cap: usize,
+) -> c_int {
+    let res = (|| -> Result<()> {
+        let raw = read_opt_cstr(config_json)?
+            .ok_or_else(|| anyhow!("config_json must not be null"))?;
+        let cfg: RustDeskServerConfig = serde_json::from_str(&raw)?;
+        let encoded = encode_rustdesk_server_config(&cfg);
+        write_str_out(&encoded, out_str, out_cap)
+    })();
+    if res.is_ok() { 0 } else { -1 }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sunlight_net_decode_server_config(
+    encoded_str: *const c_char,
+    out_json: *mut c_char,
+    out_cap: usize,
+) -> c_int {
+    let res = (|| -> Result<()> {
+        let raw = read_opt_cstr(encoded_str)?
+            .ok_or_else(|| anyhow!("encoded_str must not be null"))?;
+        let cfg = decode_rustdesk_server_config(&raw)?;
+        write_json_out(&cfg, out_json, out_cap)
+    })();
+    if res.is_ok() { 0 } else { -1 }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn sunlight_net_probe_nat(
     ctx: *mut SunlightNetContext,
     out_json: *mut c_char,
@@ -258,7 +274,6 @@ pub unsafe extern "C" fn sunlight_net_probe_nat(
     let res = ctx.rt.block_on(test_nat_type(
         &ctx.net_cfg.rendezvous_server,
         ctx.net_cfg.nat_test_port,
-        ctx.net_cfg.server_public_key.as_deref(),
     ));
     let nat = res.unwrap_or(NatType::Unknown);
     match write_json_out(&NatJson { nat_type: nat }, out_json, out_cap) {
@@ -382,7 +397,6 @@ pub unsafe extern "C" fn sunlight_net_client_connect(
             peer_id: req.peer_id,
             force_relay: req.force_relay,
             port_mode,
-            token: req.token,
         };
         let bridge = ctx
             .rt

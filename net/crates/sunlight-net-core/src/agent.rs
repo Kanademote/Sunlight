@@ -1,14 +1,15 @@
 use crate::bridge::spawn_host_bridge;
 use crate::config::{HostBridgeConfig, NatType, NetworkConfig, PeerIdentity};
-use crate::nat::{prepare_rendezvous_tcp, probe_ipv6_global, send_rz_tcp, test_nat_type};
-use crate::punch::{punch_tcp_until_connected, punch_udp};
+use crate::nat::{open_rendezvous_tcp, send_rz_tcp, test_nat_type};
+use crate::punch::punch_tcp_until_connected;
 use crate::socket::{
     bind_reusable_tcp_listener, bind_udp_for_target, connect_tcp_from_local, ensure_port,
-    resolve_first,
+    parse_port, replace_port, resolve_first,
 };
-use crate::transport::{start_dual_plane_udp_host, start_stream_host, PeerSessionHandle};
+use crate::transport::{start_stream_host, PeerSessionHandle};
 use anyhow::Result;
 use bytes::Bytes;
+use futures::SinkExt;
 use protobuf::Message;
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -20,8 +21,7 @@ use sunlight_net_proto::rendezvous::{
     PunchHole, PunchHoleSent, RegisterPeer, RegisterPk, RelayResponse, RendezvousMessage,
     RequestRelay,
 };
-use sunlight_net_proto::AddrMangle;
-use tokio::net::UdpSocket;
+use sunlight_net_proto::{check_relay_uuid, AddrMangle};
 use tokio::sync::{watch, Mutex};
 use tracing::{debug, info, warn};
 
@@ -60,7 +60,6 @@ impl Drop for PunchSlot {
     }
 }
 
-static UDP_PUNCHES: PunchPool = PunchPool::new(32);
 static TCP_PUNCHES: PunchPool = PunchPool::new(32);
 
 #[derive(Debug, Clone)]
@@ -107,6 +106,8 @@ struct AgentInner {
     host_cfg: HostBridgeConfig,
     identity: PeerIdentity,
     rz_host_port: String,
+    default_relay_port: u16,
+    licence_key: String,
     rendezvous_ok: Arc<AtomicBool>,
     nat_type: Arc<std::sync::RwLock<NatType>>,
     sessions: Arc<Mutex<Vec<PeerSessionHandle>>>,
@@ -115,7 +116,10 @@ struct AgentInner {
 
 impl AgentInner {
     async fn remember_relay(&self, relay: &str) {
-        let normalized = ensure_port(relay, 21117);
+        if relay.trim().is_empty() {
+            return;
+        }
+        let normalized = ensure_port(relay, self.default_relay_port);
         let now = Instant::now();
         let mut guard = self.reported_relays.lock().await;
         guard.retain(|(r, at)| *r != normalized && now.duration_since(*at) < REPORTED_RELAY_TTL);
@@ -126,9 +130,14 @@ impl AgentInner {
     }
 
     async fn is_allowed_relay(&self, relay: &str) -> bool {
-        let normalized = ensure_port(relay, 21117);
+        let normalized = ensure_port(relay, self.default_relay_port);
+        if normalized == ensure_port(&replace_port(&self.rz_host_port, self.default_relay_port), self.default_relay_port) {
+            return true;
+        }
         if let Some(cfg_relay) = &self.net_cfg.relay_server {
-            if ensure_port(cfg_relay, 21117) == normalized {
+            if !cfg_relay.trim().is_empty()
+                && ensure_port(cfg_relay, self.default_relay_port) == normalized
+            {
                 return true;
             }
         }
@@ -142,11 +151,17 @@ impl AgentInner {
 
     fn effective_relay(&self, advertised: String) -> String {
         if !advertised.trim().is_empty() {
-            ensure_port(&advertised, 21117)
-        } else if let Some(cfg_relay) = &self.net_cfg.relay_server {
-            ensure_port(cfg_relay, 21117)
+            ensure_port(&advertised, self.default_relay_port)
+        } else if let Some(cfg_relay) = self
+            .net_cfg
+            .relay_server
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            ensure_port(cfg_relay, self.default_relay_port)
         } else {
-            crate::socket::replace_port(&self.rz_host_port, 21117)
+            replace_port(&self.rz_host_port, self.default_relay_port)
         }
     }
 
@@ -166,7 +181,6 @@ impl AgentInner {
 
     async fn handle_punch_hole(&self, ph: PunchHole) -> Result<()> {
         let peer_addr = AddrMangle::decode(&ph.socket_addr);
-        let peer_addr_v6 = AddrMangle::decode(&ph.socket_addr_v6);
         let relay_server = self.effective_relay(ph.relay_server);
         self.remember_relay(&relay_server).await;
 
@@ -176,37 +190,12 @@ impl AgentInner {
             || self.net_cfg.force_relay
             || peer_sym
             || local_nat == NatType::Symmetric
-            || (!self.net_cfg.enable_udp_p2p && !self.net_cfg.enable_tcp_p2p);
-
-        // Optional IPv6 UDP punch if both peers have global IPv6
-        let mut v6_mangled: Bytes = Bytes::new();
-        if self.net_cfg.enable_ipv6_p2p && peer_addr_v6.port() > 0 && !ph.force_relay {
-            if let Some(v6_ip) = probe_ipv6_global() {
-                if let Some(slot_v6) = UDP_PUNCHES.take() {
-                    if let Ok(v6_sock) = crate::socket::bind_udp_socket(SocketAddr::new(v6_ip, 0)) {
-                        if let Ok(local_v6) = v6_sock.local_addr() {
-                            v6_mangled = AddrMangle::encode(local_v6).into();
-                            let inner = self.clone();
-                            tokio::spawn(async move {
-                                let _slot = slot_v6;
-                                let _ = inner
-                                    .run_udp_listener(
-                                        v6_sock,
-                                        peer_addr_v6,
-                                        crate::config::TransportMode::P2pIpv6Udp,
-                                    )
-                                    .await;
-                            });
-                        }
-                    }
-                }
-            }
-        }
+            || !self.net_cfg.enable_tcp_p2p;
 
         if relay_v4 {
             let uuid = uuid::Uuid::new_v4().to_string();
             return self
-                .create_relay(ph.socket_addr.into(), relay_server, uuid, true, v6_mangled)
+                .create_relay(ph.socket_addr.into(), relay_server, uuid, true)
                 .await;
         }
 
@@ -216,86 +205,10 @@ impl AgentInner {
             relay_server: relay_server.clone(),
             nat_type: self.current_proto_nat().into(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
-            socket_addr_v6: v6_mangled,
             ..Default::default()
         };
 
-        if ph.udp_port > 0 && self.net_cfg.enable_udp_p2p {
-            let mut target_udp = peer_addr;
-            target_udp.set_port(ph.udp_port as u16);
-            return self.punch_udp_hole(target_udp, msg_punch).await;
-        }
-
-        if self.net_cfg.enable_tcp_p2p {
-            return self.punch_tcp_hole(peer_addr, msg_punch).await;
-        }
-
-        // Fallback to relay if neither P2P mode is enabled
-        let uuid = uuid::Uuid::new_v4().to_string();
-        self.create_relay(ph.socket_addr.into(), relay_server, uuid, true, Bytes::new())
-            .await
-    }
-
-    async fn punch_udp_hole(&self, peer_addr: SocketAddr, msg_punch: PunchHoleSent) -> Result<()> {
-        let rz_addr = resolve_first(&self.rz_host_port, 21116).await?;
-        let sock = bind_udp_for_target(rz_addr)?;
-        let mut out = RendezvousMessage::new();
-        out.set_punch_hole_sent(msg_punch);
-        let data = out.write_to_bytes()?;
-        sock.send_to(&data, rz_addr).await?;
-
-        let Some(slot) = UDP_PUNCHES.take() else {
-            return Ok(());
-        };
-
-        // 2 jittered resends just like RustDesk punch_udp_hole
-        let sock_resend = sock.clone();
-        let data_resend = data;
-        tokio::spawn(async move {
-            for delay in [15u64, 25u64] {
-                tokio::time::sleep(Duration::from_millis(delay)).await;
-                let _ = sock_resend.send_to(&data_resend, rz_addr).await;
-            }
-        });
-
-        let inner = self.clone();
-        tokio::spawn(async move {
-            let _slot = slot;
-            if let Err(e) = inner
-                .run_udp_listener(sock, peer_addr, crate::config::TransportMode::P2pUdp)
-                .await
-            {
-                debug!("UDP hole listener for {peer_addr} finished: {e}");
-            }
-        });
-        Ok(())
-    }
-
-    async fn run_udp_listener(
-        &self,
-        sock: Arc<UdpSocket>,
-        peer_addr: SocketAddr,
-        mode: crate::config::TransportMode,
-    ) -> Result<()> {
-        let init_pkt = punch_udp(
-            &sock,
-            peer_addr,
-            true,
-            Duration::from_millis(self.net_cfg.connect_timeout_ms),
-        )
-        .await?;
-        let runner = start_dual_plane_udp_host(
-            sock,
-            peer_addr,
-            self.identity.keypair.clone(),
-            self.identity.id.clone(),
-            mode,
-            init_pkt,
-        )
-        .await?;
-        let handle = spawn_host_bridge(runner, self.host_cfg.clone());
-        self.add_session(handle).await;
-        Ok(())
+        self.punch_tcp_hole(peer_addr, msg_punch).await
     }
 
     async fn punch_tcp_hole(&self, peer_addr: SocketAddr, msg_punch: PunchHoleSent) -> Result<()> {
@@ -306,11 +219,10 @@ impl AgentInner {
         // Pin-hole pre-punch on the exact same local_addr BEFORE sending PunchHoleSent
         let _ = connect_tcp_from_local(peer_addr, Some(local_addr), Duration::from_millis(30)).await;
 
-        let (mut framed, mut cipher) =
-            prepare_rendezvous_tcp(stream, self.net_cfg.server_public_key.as_deref(), false).await?;
+        let mut framed = open_rendezvous_tcp(stream);
         let mut out = RendezvousMessage::new();
         out.set_punch_hole_sent(msg_punch);
-        send_rz_tcp(&mut framed, &mut cipher, &out).await?;
+        send_rz_tcp(&mut framed, &out).await?;
         drop(framed);
 
         let Some(slot) = TCP_PUNCHES.take() else {
@@ -321,7 +233,8 @@ impl AgentInner {
         tokio::spawn(async move {
             let _slot = slot;
             if let Ok(conn) =
-                punch_tcp_until_connected(peer_addr, local_addr, Duration::from_millis(timeout_ms)).await
+                punch_tcp_until_connected(peer_addr, local_addr, Duration::from_millis(timeout_ms))
+                    .await
             {
                 if let Ok(runner) = start_stream_host(
                     conn,
@@ -350,9 +263,7 @@ impl AgentInner {
         let relay_server = self.effective_relay(fla.relay_server);
         self.remember_relay(&relay_server).await;
 
-        let (mut framed, mut cipher) =
-            prepare_rendezvous_tcp(stream, self.net_cfg.server_public_key.as_deref(), false).await?;
-
+        let mut framed = open_rendezvous_tcp(stream);
         let mut out = RendezvousMessage::new();
         out.set_local_addr(LocalAddr {
             id: self.identity.id.clone(),
@@ -362,7 +273,7 @@ impl AgentInner {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             ..Default::default()
         });
-        send_rz_tcp(&mut framed, &mut cipher, &out).await?;
+        send_rz_tcp(&mut framed, &out).await?;
         drop(framed);
 
         let listener = bind_reusable_tcp_listener(local_addr)?;
@@ -391,16 +302,16 @@ impl AgentInner {
     }
 
     async fn handle_request_relay(&self, rr: RequestRelay) -> Result<()> {
-        if !sunlight_net_proto::check_relay_uuid(&rr.uuid) {
+        if !check_relay_uuid(&rr.uuid) {
             warn!("ignored invalid relay uuid");
             return Ok(());
         }
-        let relay = ensure_port(&rr.relay_server, 21117);
+        let relay = self.effective_relay(rr.relay_server);
         if !self.is_allowed_relay(&relay).await {
             warn!("ignored unadvertised relay server: {relay}");
             return Ok(());
         }
-        self.create_relay(rr.socket_addr.into(), relay, rr.uuid, false, Bytes::new())
+        self.create_relay(rr.socket_addr.into(), relay, rr.uuid, false)
             .await
     }
 
@@ -410,33 +321,30 @@ impl AgentInner {
         relay_server: String,
         uuid: String,
         initiate: bool,
-        socket_addr_v6: Bytes,
     ) -> Result<()> {
         let rz_addr = resolve_first(&self.rz_host_port, 21116).await?;
         let rz_stream = connect_tcp_from_local(rz_addr, None, Duration::from_secs(5)).await?;
-        let (mut framed, mut cipher) =
-            prepare_rendezvous_tcp(rz_stream, self.net_cfg.server_public_key.as_deref(), false)
-                .await?;
+        let mut framed = open_rendezvous_tcp(rz_stream);
 
         let mut rr_msg = RelayResponse {
             socket_addr: socket_addr.into(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
-            socket_addr_v6,
             ..Default::default()
         };
+        // Always include id so upstream OSS hbbs can attach Ed25519-signed IdPk for both proactive and reactive relay
+        rr_msg.set_id(self.identity.id.clone());
         if initiate {
             rr_msg.uuid = uuid.clone();
             rr_msg.relay_server = relay_server.clone();
-            rr_msg.set_id(self.identity.id.clone());
         }
         let mut out = RendezvousMessage::new();
         out.set_relay_response(rr_msg);
-        send_rz_tcp(&mut framed, &mut cipher, &out).await?;
+        send_rz_tcp(&mut framed, &out).await?;
         drop(framed);
 
         let inner = self.clone();
         tokio::spawn(async move {
-            let Ok(relay_addr) = resolve_first(&relay_server, 21117).await else {
+            let Ok(relay_addr) = resolve_first(&relay_server, inner.default_relay_port).await else {
                 return;
             };
             let Ok(stream) = connect_tcp_from_local(relay_addr, None, Duration::from_secs(6)).await else {
@@ -449,9 +357,9 @@ impl AgentInner {
             let mut req = RendezvousMessage::new();
             req.set_request_relay(RequestRelay {
                 uuid,
+                licence_key: inner.licence_key.clone(),
                 ..Default::default()
             });
-            use futures::SinkExt;
             if let Ok(raw) = req.write_to_bytes() {
                 if framed.send(Bytes::from(raw)).await.is_err() {
                     return;
@@ -481,6 +389,13 @@ pub async fn start_rendezvous_agent(
     identity: PeerIdentity,
 ) -> Result<RendezvousAgentHandle> {
     let rz_host_port = ensure_port(&net_cfg.rendezvous_server, 21116);
+    let default_relay_port = parse_port(&rz_host_port, 21116).saturating_add(1);
+    let licence_key = net_cfg
+        .server_public_key
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_owned();
     let rendezvous_ok = Arc::new(AtomicBool::new(false));
     let nat_type = Arc::new(std::sync::RwLock::new(NatType::Unknown));
     let sessions = Arc::new(Mutex::new(Vec::new()));
@@ -491,6 +406,8 @@ pub async fn start_rendezvous_agent(
         host_cfg,
         identity: identity.clone(),
         rz_host_port: rz_host_port.clone(),
+        default_relay_port,
+        licence_key,
         rendezvous_ok: rendezvous_ok.clone(),
         nat_type: nat_type.clone(),
         sessions: sessions.clone(),
@@ -501,12 +418,7 @@ pub async fn start_rendezvous_agent(
     {
         let inner_nat = inner.clone();
         tokio::spawn(async move {
-            if let Ok(nt) = test_nat_type(
-                &inner_nat.rz_host_port,
-                inner_nat.net_cfg.nat_test_port,
-                inner_nat.net_cfg.server_public_key.as_deref(),
-            )
-            .await
+            if let Ok(nt) = test_nat_type(&inner_nat.rz_host_port, inner_nat.net_cfg.nat_test_port).await
             {
                 *inner_nat.nat_type.write().unwrap() = nt;
                 info!("Sunlight Host NAT type classified as {:?}", nt);
