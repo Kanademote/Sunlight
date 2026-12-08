@@ -9,10 +9,10 @@ use std::time::Duration;
 use sunlight_net_proto::rendezvous::{
     punch_hole_response, register_pk_response, rendezvous_message, FetchLocalAddr, IdPk,
     NatType as ProtoNatType, PunchHole, PunchHoleResponse, RegisterPeerResponse,
-    RegisterPkResponse, RelayResponse, RendezvousMessage, TestNatResponse,
+    RegisterPkResponse, RendezvousMessage, TestNatResponse,
 };
 use sunlight_net_proto::{check_relay_uuid, AddrMangle, BytesCodec, IdentityKeyPair};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{mpsc, watch, Mutex};
 use tokio_util::codec::Framed;
@@ -335,13 +335,14 @@ async fn handle_hbbs_tcp(state: MockState, stream: TcpStream, src: SocketAddr) -
             let req_addr = AddrMangle::decode(&phs.socket_addr);
             let pk = state.sign_peer_pk(&phs.id).await;
             let mut out = RendezvousMessage::new();
-            out.set_punch_hole_response(PunchHoleResponse {
+            let mut phr = PunchHoleResponse {
                 socket_addr: AddrMangle::encode(src).into(),
                 pk: pk.into(),
                 relay_server: phs.relay_server,
-                nat_type: phs.nat_type,
                 ..Default::default()
-            });
+            };
+            phr.set_nat_type(phs.nat_type.enum_value_or_default());
+            out.set_punch_hole_response(phr);
             state.send_to_requester(req_addr, out).await;
         }
         Some(rendezvous_message::Union::LocalAddr(la)) => {

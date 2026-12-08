@@ -4,7 +4,6 @@ use bytes::Bytes;
 use futures::{SinkExt, StreamExt};
 use protobuf::Message;
 use std::collections::{HashMap, VecDeque};
-use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -17,7 +16,6 @@ use sunlight_net_proto::{
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Mutex};
 use tokio_util::codec::Framed;
-use tracing::debug;
 
 const RELAY_VIDEO_QUEUE_CAP: usize = 64;
 const UDP_DATA_QUEUE_CAP: usize = 2048;
