@@ -11,7 +11,7 @@ NavigableDialog {
     id: loginDialog
 
     title: qsTr("RustDesk Account")
-    standardButtons: Dialog.Close
+    standardButtons: DialogButtonBox.Close
 
     property string clipboardHint: ""
     property bool clipboardOk: false

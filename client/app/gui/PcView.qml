@@ -1001,7 +1001,7 @@ FocusScope {
         property bool suggestLogin: false
 
         title: qsTr("Remote Connection Notice")
-        standardButtons: Dialog.Close
+        standardButtons: DialogButtonBox.Close
 
         ColumnLayout {
             width: 420
