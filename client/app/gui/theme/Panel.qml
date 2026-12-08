@@ -10,51 +10,46 @@ import "."
 Item {
     id: root
 
-    property color fill: Theme.surface
+    property color fill: Theme.surfaceLayer
     property color borderColor: Theme.line
     property int borderWidth: 1
+    property real radius: Theme.radiusControl
 
-    // 左侧粗条。宽度给 0 就不画。
+    // 左侧强调胶囊条。宽度给 0 就不画。
     property color accentBarColor: Theme.accent
     property int accentBarWidth: 0
 
-    // 抬起状态：投影变长 + 本体位移
+    // 兼容旧接口属性
     property bool lifted: false
+    property real shadowDepth: 0
+    property real liftShift: 0
 
-    property real shadowDepth: lifted ? Theme.shadowOffsetLift : Theme.shadowOffset
-    property real liftShift: lifted ? -3 : 0
-
-    // 内容放在粗条右边的区域里，调用方不用自己躲开粗条
     default property alias content: contentArea.data
-
-    Behavior on shadowDepth {
-        NumberAnimation { duration: Theme.durFast; easing.type: Theme.easing }
-    }
-    Behavior on liftShift {
-        NumberAnimation { duration: Theme.durFast; easing.type: Theme.easing }
-    }
-
-    // 硬投影：零模糊，纯实心偏移块
-    Rectangle {
-        x: body.x + root.shadowDepth
-        y: body.y + root.shadowDepth
-        width: body.width
-        height: body.height
-        color: Theme.shadowColor
-    }
 
     Rectangle {
         id: body
 
-        x: root.liftShift
-        y: root.liftShift
-        width: root.width
-        height: root.height
-
-        radius: 0
+        anchors.fill: parent
+        radius: root.radius
         color: root.fill
         border.width: root.borderWidth
         border.color: root.borderColor
+
+        // 顶部柔和玻璃镜面高光带
+        Rectangle {
+            anchors {
+                left: parent.left
+                right: parent.right
+                top: parent.top
+                margins: 1
+            }
+            height: Math.min(parent.height * 0.45, 22)
+            radius: Math.max(0, root.radius - 1)
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "#1CFFFFFF" }
+                GradientStop { position: 1.0; color: "#00FFFFFF" }
+            }
+        }
 
         Behavior on color {
             ColorAnimation { duration: Theme.durNormal }
@@ -66,10 +61,14 @@ Item {
         Rectangle {
             anchors {
                 left: parent.left
+                leftMargin: 4
                 top: parent.top
                 bottom: parent.bottom
+                topMargin: Math.min(12, Math.max(4, root.radius * 0.6))
+                bottomMargin: Math.min(12, Math.max(4, root.radius * 0.6))
             }
             width: root.accentBarWidth
+            radius: width / 2
             visible: width > 0
             color: root.accentBarColor
         }
@@ -78,7 +77,7 @@ Item {
             id: contentArea
             anchors {
                 fill: parent
-                leftMargin: root.accentBarWidth
+                leftMargin: root.accentBarWidth > 0 ? root.accentBarWidth + 4 : 0
             }
         }
     }

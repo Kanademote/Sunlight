@@ -13,19 +13,19 @@ Slider {
         x: control.leftPadding
         y: control.topPadding + (control.availableHeight - height) / 2
         implicitWidth: 200
-        implicitHeight: 4
+        implicitHeight: 6
         width: control.availableWidth
-        height: 4
+        height: 6
 
-        radius: 0
-        color: Theme.surface2
+        radius: 3
+        color: Theme.surface
         border.width: 1
         border.color: Theme.line
 
         Rectangle {
             width: control.visualPosition * parent.width
             height: parent.height
-            radius: 0
+            radius: 3
             color: control.enabled ? Theme.accent : Theme.textFaint
         }
     }
@@ -33,30 +33,21 @@ Slider {
     handle: Item {
         x: control.leftPadding + control.visualPosition * (control.availableWidth - width)
         y: control.topPadding + (control.availableHeight - height) / 2
-        implicitWidth: 12
-        implicitHeight: 26
-
-        Rectangle {
-            x: 2
-            y: 2
-            width: parent.width
-            height: parent.height
-            color: Theme.shadowColor
-        }
+        implicitWidth: 18
+        implicitHeight: 18
 
         Rectangle {
             anchors.fill: parent
-            radius: 0
-            color: control.pressed ? Theme.accentStrong : Theme.accent
-            border.width: 1
-            border.color: Theme.ink
+            radius: width / 2
+            color: control.pressed ? Theme.accentStrong : "#F2F7FA"
+            border.width: 2
+            border.color: Theme.accent
             opacity: control.enabled ? 1.0 : 0.45
         }
 
-        // 把手本身就是 accent 实心块，描边只用来把它从槽里剥出来，
-        // 表达不了焦点，所以焦点走外挂环（和 HardCheckBox / HardSwitch 一致）。
         FocusRing {
             visible: control.visualFocus
+            radius: 9
         }
     }
 }

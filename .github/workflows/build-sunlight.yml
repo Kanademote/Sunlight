@@ -2,7 +2,7 @@ name: Build Sunlight (Unified Host + Client + P2P/Relay)
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'feat/**']
   pull_request:
   workflow_dispatch:
 
@@ -251,7 +251,7 @@ jobs:
           target: desktop
           arch: win64_msvc2022_64
           version: '6.12.0'
-          modules: 'qtmultimedia qtimageformats'
+          modules: 'qtmultimedia qtimageformats qtshadertools'
           use-naqt: true
           cache: true
 
@@ -299,6 +299,23 @@ jobs:
             throw "lrelease failed ($LASTEXITCODE)"
           }
           Write-Host "Compiled qml_zh_CN.qm cleanly."
+
+      - name: Compile LiquidGlass shaders (.qsb)
+        shell: pwsh
+        run: |
+          $qsb = Join-Path $env:QT_ROOT_DIR "bin/qsb.exe"
+          if (-not (Test-Path $qsb)) {
+            throw "Qt qsb.exe not found at $qsb"
+          }
+          foreach ($s in @('liquidglass.vert', 'liquidglass.frag')) {
+            $src = "client/app/gui/LiquidGlass/shaders/$s"
+            $dst = "$src.qsb"
+            & $qsb --glsl "300 es,330" --hlsl 50 --msl 12 -o $dst $src
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path $dst) -or (Get-Item $dst).Length -le 0) {
+              throw "Failed to compile $src to $dst"
+            }
+            Write-Host "Compiled $dst ($((Get-Item $dst).Length) bytes)"
+          }
 
       - name: Configure & Compile Sunlight.exe (with sccache + jom)
         env:

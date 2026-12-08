@@ -1646,6 +1646,7 @@ int main(int argc, char *argv[])
             SunlightTrayManager::instance()->setCliStartMinimized(parser.startMinimized());
         }
 
+        engine.addImportPath(QStringLiteral("qrc:/gui"));
         engine.rootContext()->setContextProperty("initialView", initialView);
         engine.rootContext()->setContextProperty("runConfigChecks", commandLineParserResult == GlobalCommandLineParser::NormalStartRequested);
 

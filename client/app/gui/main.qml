@@ -243,25 +243,42 @@ ApplicationWindow {
     // 屏幕键盘单例,HardTextField 组件统一从这里取(见 theme/HardTextField.qml)
     readonly property alias gamepadOsk: gamepadKeyboard
 
-    Image {
-        anchors.fill: parent
-        anchors.topMargin: -window.chromeInset
-        source: window.backgroundImageUrl
-        visible: source != "" && window.showGlobalBackground
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: true
-        cache: true
-        z: -3
-    }
+    // 提供给 LiquidGlass 的非递归背景引用：sceneBackdrop 折射整个主内容栈，pageBackdrop 折射当前页底层背景
+    readonly property Item sceneBackdrop: stackView
+    readonly property Item pageBackdrop: (stackView.currentItem && stackView.currentItem.glassBackdrop)
+                                         ? stackView.currentItem.glassBackdrop : globalBackdrop
 
-    // 压暗壁纸，保证上层内容的可读性；强度和各个自绘背景页使用同一设置。
-    Rectangle {
+    Item {
+        id: globalBackdrop
         anchors.fill: parent
         anchors.topMargin: -window.chromeInset
-        color: Qt.rgba(Theme.ink.r, Theme.ink.g, Theme.ink.b,
-                       StreamingPreferences.backgroundOverlayOpacity / 100.0)
-        visible: window.showGlobalBackground
-        z: -2
+        z: -3
+
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "#090E17" }
+                GradientStop { position: 0.52; color: "#111C2D" }
+                GradientStop { position: 1.0; color: "#0B1018" }
+            }
+        }
+
+        Image {
+            anchors.fill: parent
+            source: window.backgroundImageUrl
+            visible: source != "" && window.showGlobalBackground
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            cache: true
+        }
+
+        // 压暗壁纸，保证上层内容的可读性；强度和各个自绘背景页使用同一设置。
+        Rectangle {
+            anchors.fill: parent
+            color: Qt.rgba(Theme.ink.r, Theme.ink.g, Theme.ink.b,
+                           StreamingPreferences.backgroundOverlayOpacity / 100.0)
+            visible: window.showGlobalBackground
+        }
     }
 
     StackView {
@@ -484,13 +501,21 @@ ApplicationWindow {
         // 新风格里它是一条真正的 bar：贴住窗口顶边、底部一条 1px 分隔线，页面内容从
         // 线下面开始。底色留一半透明度让壁纸透上来 —— 全不透明的话这条 bar 会像一块
         // 贴在窗口上的黑板，和下面的壁纸完全割裂。不加模糊（这套风格里没有毛玻璃）。
-        background: Rectangle {
-            color: Qt.rgba(Theme.ink.r, Theme.ink.g, Theme.ink.b, 0.55)
-
-            Rectangle {
-                anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-                height: 1
-                color: Theme.line
+        background: Item {
+            LiquidGlassBox {
+                anchors {
+                    fill: parent
+                    leftMargin: 8
+                    rightMargin: 8
+                    topMargin: 4
+                    bottomMargin: 4
+                }
+                backdrop: window.sceneBackdrop
+                backdropColor: Theme.ink
+                radius: 16
+                tintAmount: 48
+                tint: [0.07, 0.11, 0.17, 0.46]
+                borderColor: Theme.line
             }
         }
 

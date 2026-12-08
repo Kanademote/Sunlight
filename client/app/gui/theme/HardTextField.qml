@@ -40,17 +40,18 @@ TextField {
 
     background: Rectangle {
         implicitWidth: 120
-        implicitHeight: 32
+        implicitHeight: 34
 
-        radius: 0
-        color: Theme.ink
-        // 输入框的焦点就是「光标在这里」，所以看 activeFocus 而不是 visualFocus。
-        // 粗细/颜色的规矩和其他控件一致：focus 2px accent，hover 1px lineStrong。
+        radius: 10
+        color: control.activeFocus ? "#A80B1018" : "#800B1018"
         border.width: control.activeFocus ? 2 : 1
         border.color: control.activeFocus ? Theme.accent
                                           : (control.hovered ? Theme.lineStrong : Theme.line)
 
         Behavior on border.color {
+            ColorAnimation { duration: Theme.durFast }
+        }
+        Behavior on color {
             ColorAnimation { duration: Theme.durFast }
         }
     }

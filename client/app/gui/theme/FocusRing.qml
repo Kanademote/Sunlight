@@ -23,23 +23,21 @@ import "."
 Rectangle {
     // 环相对目标向外扩出的距离
     property int inset: 3
+    property real radius: Theme.radiusControl
 
     anchors.fill: parent
     anchors.margins: -inset
 
     z: 10
-    radius: 0
+    radius: radius > 0 ? radius + inset : 0
     color: "transparent"
     border.width: 2
     border.color: Theme.accent
 
-    // 紧贴目标边缘的 1px 暗色分隔。勾选态的 CheckBox / 打开的 Switch / 选中的
-    // DisplayChip 本身就是 accent（或 acid）实心填充，accent 环直接贴上去几乎读不出来；
-    // 垫一条 ink 把两者分开，环在任何填充色上都是清晰的一圈。
     Rectangle {
         anchors.fill: parent
         anchors.margins: parent.border.width
-        radius: 0
+        radius: Math.max(0, parent.radius - parent.border.width)
         color: "transparent"
         border.width: 1
         border.color: Theme.ink

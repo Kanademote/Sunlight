@@ -33,11 +33,11 @@ ToolButton {
     // 按下时反过来用 accentSoft 填充，不做缩放也不做模糊。
     // 静止无描边，hover 1px accent，focus 2px accent —— 和其他控件一个规矩。
     background: Rectangle {
-        radius: 0
+        radius: 10
         color: control.down ? Theme.accentSoft
                             : (control.hovered ? Theme.surface2 : "transparent")
         border.width: control.visualFocus ? 2 : (control.hovered ? 1 : 0)
-        border.color: Theme.accent
+        border.color: control.visualFocus ? Theme.accent : Theme.lineStrong
 
         Behavior on color {
             ColorAnimation { duration: Theme.durFast }

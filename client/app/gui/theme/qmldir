@@ -11,3 +11,4 @@ HardGroupBox 1.0 HardGroupBox.qml
 HardTextField 1.0 HardTextField.qml
 HardProgress 1.0 HardProgress.qml
 HardLink 1.0 HardLink.qml
+LiquidGlassBox 1.0 LiquidGlassBox.qml

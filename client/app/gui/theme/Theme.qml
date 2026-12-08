@@ -7,16 +7,14 @@ import QtQuick 2.9
 // 配方只有六件事：方角、零模糊硬投影、极简中性色、单一荧光强调色、
 // 几何变宽字体 + 等宽数字、宽字距大写微标签。想改风格只动这一个文件。
 QtObject {
-    // ---- 表面 ----
-    // 一律不透明。壁纸只从卡片之间的缝隙里透出来，卡片本身要读起来像硬物件，
-    // 不是叠在图上的一层玻璃 —— 这是和之前 glassmorphism 最根本的区别。
-    readonly property color ink: "#0F1115"       // --cend-ink，最底层
-    readonly property color surface: "#171A20"   // --cend-surface，卡片/面板
-    readonly property color surface2: "#1F232B"  // --cend-surface-2，hover / 输入框
-    readonly property color surfaceLayer: "#E0171A20"  // 菜单/卡片层，约 88% 不透明
-    readonly property color surface2Layer: "#E01F232B" // 抬高一层的半透明表面
-    readonly property color line: "#2B3038"      // --cend-border，1px 描边
-    readonly property color lineStrong: "#3C434E" // 控件轮廓，比描边亮一档
+    // ---- 表面 (Apple Liquid Glass 深色通透体系) ----
+    readonly property color ink: "#090D14"            // 深空底色
+    readonly property color surface: "#78141C28"        // 控件/次级玻璃表面
+    readonly property color surface2: "#2EFFFFFF"       // 悬停/高光玻璃表面
+    readonly property color surfaceLayer: "#8F121824"   // 卡片/菜单玻璃兜底色
+    readonly property color surface2Layer: "#AD1A2230"  // 抬升表面
+    readonly property color line: "#2EFFFFFF"           // 镜面高光细边
+    readonly property color lineStrong: "#56FFFFFF"     // 悬停/聚焦增强边
 
     // ---- 文字 ----
     readonly property color text: "#EEF0EC"      // --cend-text，带一点暖调的灰白
@@ -36,21 +34,18 @@ QtObject {
     readonly property color acidGlow: "#66C8FF4D"    // --cend-glow-acid
     readonly property color danger: "#FF876F"        // --cend-coral
 
-    // ---- 形状 ----
-    // 全方角。参考站是 --cend-radius: 0 配上一堆 !important 去压 Naive UI 的圆角，
-    // 我们这边对应的是逐控件覆盖 FluentWinUI3 的 background。
-    readonly property int radiusCard: 0
-    readonly property int radiusControl: 0
+    // ---- 形状 (Liquid Glass 圆角体系) ----
+    readonly property int radiusCard: 18
+    readonly property int radiusDialog: 22
+    readonly property int radiusControl: 11
+    readonly property int radiusPill: 999
 
-    // 零模糊、纯偏移的实心投影，对应 box-shadow: 6px 6px #0000008c。
-    // QML 没有 box-shadow，Panel.qml 用一个偏移的实心矩形垫在本体后面模拟。
-    readonly property int shadowOffset: 6
-    readonly property int shadowOffsetLift: 9     // hover/focus 抬起时的投影
-    readonly property color shadowColor: "#8C000000"
+    readonly property int shadowOffset: 0
+    readonly property int shadowOffsetLift: 0
+    readonly property color shadowColor: "#40000000"
 
-    // border-left 粗条，参考站用 5px/9px 做强调，我们卡片用 4、状态标记用 5
-    readonly property int accentBar: 4
-    readonly property int accentBarStrong: 5
+    readonly property int accentBar: 3
+    readonly property int accentBarStrong: 4
 
     // ---- 字体 ----
     // 打包在 app/res/fonts/，由 main.cpp 注册；中文靠系统字体回退。
@@ -82,10 +77,9 @@ QtObject {
     readonly property int fontSettingsSubtitle: fontBody
 
     // ---- 动效 ----
-    // neo-brutalism 的动效更短更机械：不要弹、不要缓慢收尾，OutQuad 就够了。
-    readonly property int durFast: 120
-    readonly property int durNormal: 150
-    readonly property int easing: Easing.OutQuad
+    readonly property int durFast: 150
+    readonly property int durNormal: 240
+    readonly property int easing: Easing.OutCubic
 
     // ---- 布局 ----
     readonly property int railWidth: 208

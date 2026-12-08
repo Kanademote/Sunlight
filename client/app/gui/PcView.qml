@@ -21,6 +21,7 @@ FocusScope {
 
     // 这一页自带壁纸，main.qml 不用再垫一层
     readonly property bool usesOwnBackground: true
+    readonly property alias glassBackdrop: pageBg
     property ComputerModel computerModel: createModel()
     readonly property string currentBgUrl: backgroundImage.currentImageUrl
     objectName: qsTr("Computers")
@@ -308,11 +309,12 @@ FocusScope {
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.top: pcIcon.bottom
                 anchors.topMargin: 4
-                color: model.transportMode === "relay" ? Theme.surface2 : Theme.accentSoft
+                radius: height / 2
+                color: model.transportMode === "relay" ? Theme.surface : Theme.accentSoft
                 border.width: 1
                 border.color: model.transportMode === "relay" ? Theme.lineStrong : Theme.accent
-                height: 18
-                width: badgeText.implicitWidth + 12
+                height: 20
+                width: badgeText.implicitWidth + 14
 
                 Text {
                     id: badgeText
@@ -493,10 +495,11 @@ FocusScope {
                             }
 
                             Rectangle {
-                                color: Theme.surface2
+                                color: Theme.surface
+                                radius: height / 2
                                 border.width: 1
                                 border.color: Theme.lineStrong
-                                width: onlineCountText.implicitWidth + 14
+                                width: onlineCountText.implicitWidth + 16
                                 height: 22
 
                                 Text {
@@ -545,13 +548,17 @@ FocusScope {
                     delegate: computerDelegate
                 }
 
-                Rectangle {
+                LiquidGlassBox {
                     visible: onlineModel.count === 0
                     width: parent.width
                     implicitHeight: onlineEmptyRow.implicitHeight + Theme.spaceMd * 2
-                    color: Qt.rgba(Theme.surface.r, Theme.surface.g, Theme.surface.b, 0.72)
-                    border.width: 1
-                    border.color: Theme.line
+                    backdrop: pcView.glassBackdrop
+                    backdropColor: Theme.ink
+                    followsMovement: true
+                    radius: Theme.radiusCard
+                    tintAmount: 40
+                    tint: [0.08, 0.12, 0.19, 0.42]
+                    fallbackColor: Theme.surfaceLayer
 
                     RowLayout {
                         id: onlineEmptyRow
@@ -598,10 +605,11 @@ FocusScope {
                             }
 
                             Rectangle {
-                                color: Theme.surface2
+                                color: Theme.surface
+                                radius: height / 2
                                 border.width: 1
                                 border.color: Theme.lineStrong
-                                width: lanCountText.implicitWidth + 14
+                                width: lanCountText.implicitWidth + 16
                                 height: 22
 
                                 Text {
@@ -664,13 +672,17 @@ FocusScope {
                     delegate: computerDelegate
                 }
 
-                Rectangle {
+                LiquidGlassBox {
                     visible: lanModel.count === 0
                     width: parent.width
                     implicitHeight: lanEmptyCol.implicitHeight + Theme.spaceMd * 2
-                    color: Qt.rgba(Theme.surface.r, Theme.surface.g, Theme.surface.b, 0.72)
-                    border.width: 1
-                    border.color: Theme.line
+                    backdrop: pcView.glassBackdrop
+                    backdropColor: Theme.ink
+                    followsMovement: true
+                    radius: Theme.radiusCard
+                    tintAmount: 40
+                    tint: [0.08, 0.12, 0.19, 0.42]
+                    fallbackColor: Theme.surfaceLayer
 
                     Column {
                         id: lanEmptyCol
@@ -856,13 +868,26 @@ FocusScope {
         standardButtons: DialogButtonBox.Ok
     }
 
-    Image {
-        id: backgroundImage
+    Item {
+        id: pageBg
         anchors.fill: parent
-        source: ""
-        fillMode: Image.PreserveAspectCrop
         z: -2
-        property string currentImageUrl: ""
+
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "#090E17" }
+                GradientStop { position: 0.52; color: "#111C2D" }
+                GradientStop { position: 1.0; color: "#0B1018" }
+            }
+        }
+
+        Image {
+            id: backgroundImage
+            anchors.fill: parent
+            source: ""
+            fillMode: Image.PreserveAspectCrop
+            property string currentImageUrl: ""
         property string activeRequestKey: ""
         property bool lastRequestWasBusy: false
         property bool fetchPending: false
@@ -1065,6 +1090,14 @@ FocusScope {
             repeat: false
             onTriggered: backgroundImage.getBackgroundImage()
         }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            visible: StreamingPreferences.backgroundSource !== StreamingPreferences.BGS_NONE
+            color: Qt.rgba(Theme.ink.r, Theme.ink.g, Theme.ink.b,
+                           StreamingPreferences.backgroundOverlayOpacity / 100.0)
+        }
     }
 
     DropArea {
@@ -1229,14 +1262,6 @@ FocusScope {
         playing: visible
         fillMode: Image.PreserveAspectFit
         visible: false
-    }
-
-    Rectangle {
-        anchors.fill: parent
-        visible: StreamingPreferences.backgroundSource !== StreamingPreferences.BGS_NONE
-        color: Qt.rgba(Theme.ink.r, Theme.ink.g, Theme.ink.b,
-                       StreamingPreferences.backgroundOverlayOpacity / 100.0)
-        z: -1
     }
 
     ImageUtils {

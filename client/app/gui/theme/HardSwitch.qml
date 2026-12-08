@@ -35,18 +35,17 @@ Switch {
                         : control.leftPadding + (control.availableWidth - width) / 2
         y: control.topPadding + (control.availableHeight - height) / 2
 
-        radius: 0
-        color: control.checked ? Theme.accent : Theme.surface2
+        radius: height / 2
+        color: control.checked ? Theme.accent : Theme.surface
         border.width: 1
         border.color: !control.enabled ? Theme.line
-                    : control.checked ? Theme.accent
+                    : control.checked ? Theme.accentStrong
                     : (control.hovered ? Theme.accent : Theme.lineStrong)
         opacity: control.enabled ? 1.0 : 0.45
 
-        // 开启态是 accent 填充 + accent 描边，轨道边框腾不出来表达焦点，
-        // 所以焦点走外挂环（和 HardCheckBox 一致）。
         FocusRing {
             visible: control.visualFocus
+            radius: parent.radius
         }
 
         Behavior on color {
@@ -60,8 +59,8 @@ Switch {
                                          : control.visualPosition) * (parent.width - width - 6)
             width: 16
             height: parent.height - 6
-            radius: 0
-            color: control.checked ? Theme.ink : Theme.textDim
+            radius: width / 2
+            color: control.checked ? "#F8FAFC" : Theme.textDim
 
             Behavior on x {
                 enabled: !pointerArea.pressed && !control.down

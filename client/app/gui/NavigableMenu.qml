@@ -1,5 +1,6 @@
 import QtQuick 2.0
 import QtQuick.Controls
+import QtQuick.Window
 
 import "theme"
 
@@ -10,11 +11,15 @@ Menu {
 
     padding: Theme.spaceXs
 
-    // 方角 + 1px 描边 + 硬投影。菜单不用左侧粗条：它本身已经是一块小硬板，
-    // 再加粗条会和菜单项的 hover 抢注意力。
-    background: Panel {
-        implicitWidth: 200
-        fill: Theme.surfaceLayer
+    background: LiquidGlassBox {
+        implicitWidth: 210
+        backdrop: Window.window ? Window.window.sceneBackdrop : null
+        backdropColor: Theme.ink
+        radius: 14
+        tintAmount: 56
+        tint: [0.09, 0.13, 0.20, 0.54]
+        fallbackColor: Theme.surface2Layer
+        borderColor: Theme.lineStrong
     }
 
     onOpened: {

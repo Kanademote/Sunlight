@@ -13,6 +13,7 @@ import "settings"
 FocusScope {
     id: hostDashboard
     readonly property bool usesOwnBackground: true
+    readonly property alias glassBackdrop: pageBg
     objectName: qsTr("This PC Host")
 
     property string pinFeedbackText: ""
@@ -26,22 +27,35 @@ FocusScope {
         visible: false
     }
 
-    Image {
+    Item {
+        id: pageBg
         anchors.fill: parent
-        visible: StreamingPreferences.backgroundSource !== StreamingPreferences.BGS_NONE
-        source: Window.window && Window.window.backgroundImageUrl !== ""
-                ? Window.window.backgroundImageUrl
-                : "qrc:/res/gura.png"
-        fillMode: Image.PreserveAspectCrop
         z: -2
-    }
 
-    Rectangle {
-        anchors.fill: parent
-        visible: StreamingPreferences.backgroundSource !== StreamingPreferences.BGS_NONE
-        color: Qt.rgba(Theme.ink.r, Theme.ink.g, Theme.ink.b,
-                       StreamingPreferences.backgroundOverlayOpacity / 100.0)
-        z: -1
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "#090E17" }
+                GradientStop { position: 0.52; color: "#111C2D" }
+                GradientStop { position: 1.0; color: "#0B1018" }
+            }
+        }
+
+        Image {
+            anchors.fill: parent
+            visible: StreamingPreferences.backgroundSource !== StreamingPreferences.BGS_NONE
+            source: Window.window && Window.window.backgroundImageUrl !== ""
+                    ? Window.window.backgroundImageUrl
+                    : "qrc:/res/gura.png"
+            fillMode: Image.PreserveAspectCrop
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            visible: StreamingPreferences.backgroundSource !== StreamingPreferences.BGS_NONE
+            color: Qt.rgba(Theme.ink.r, Theme.ink.g, Theme.ink.b,
+                           StreamingPreferences.backgroundOverlayOpacity / 100.0)
+        }
     }
 
     SettingsScrollArea {

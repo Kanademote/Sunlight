@@ -32,11 +32,14 @@ Item {
 
     implicitHeight: 12
 
-    // 底槽
+    // 底槽（胶囊圆角玻璃槽）
     Rectangle {
         anchors.fill: parent
+        radius: height / 2
         color: root.trackColor
-        opacity: 0.35
+        opacity: 0.42
+        border.width: 1
+        border.color: Theme.line
     }
 
     Item {
@@ -84,14 +87,15 @@ Item {
         }
     }
 
-    // 基线：读条停着的时候也要有东西告诉你这里是一条轨道
     Rectangle {
         anchors {
             left: parent.left
             right: parent.right
             bottom: parent.bottom
+            leftMargin: height
+            rightMargin: height
         }
         height: 1
-        color: root.trackColor
+        color: Theme.line
     }
 }

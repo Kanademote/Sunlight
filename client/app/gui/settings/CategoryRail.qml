@@ -166,19 +166,23 @@ Item {
             // 描边用 2px accent，和全应用的焦点表达统一（以前这里是 1px 白，
             // 各处焦点框粗细和颜色都不一样，看着像三套设计）。
             background: Rectangle {
-                radius: 0
+                radius: 10
                 color: item.current ? Theme.accentSoft
                                     : (item.hovered || item.visualFocus ? Theme.surface2 : "transparent")
-                border.width: item.visualFocus ? 2 : 0
-                border.color: Theme.accent
+                border.width: item.visualFocus ? 2 : (item.current ? 1 : 0)
+                border.color: item.visualFocus ? Theme.accent : "#4039C5BB"
 
                 Rectangle {
                     anchors {
                         left: parent.left
+                        leftMargin: 3
                         top: parent.top
                         bottom: parent.bottom
+                        topMargin: 8
+                        bottomMargin: 8
                     }
                     width: (item.current && !rail.compact) ? Theme.accentBar : 0
+                    radius: width / 2
                     visible: width > 0
                     color: Theme.accent
                 }
@@ -187,9 +191,13 @@ Item {
                     anchors {
                         left: parent.left
                         right: parent.right
+                        leftMargin: 10
+                        rightMargin: 10
                         bottom: parent.bottom
+                        bottomMargin: 2
                     }
                     height: (item.current && rail.compact) ? Theme.accentBar : 0
+                    radius: height / 2
                     visible: height > 0
                     color: Theme.accent
                 }

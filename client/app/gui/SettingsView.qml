@@ -20,6 +20,7 @@ FocusScope {
     id: settingsPage
     // 这一页自带壁纸，main.qml 不用再垫一层
     readonly property bool usesOwnBackground: true
+    readonly property alias glassBackdrop: pageBg
     objectName: qsTr("Settings")
 
     signal languageChanged()
@@ -267,24 +268,35 @@ FocusScope {
         }
     }
 
-    // Reuse the background already owned by the application window. Creating a
-    // hidden PcView here duplicated its model, network work, and scene graph.
-    Image {
+    Item {
+        id: pageBg
         anchors.fill: parent
-        visible: StreamingPreferences.backgroundSource !== StreamingPreferences.BGS_NONE
-        source: Window.window && Window.window.backgroundImageUrl !== ""
-                ? Window.window.backgroundImageUrl
-                : "qrc:/res/gura.png"
-        fillMode: Image.PreserveAspectCrop
         z: -2
-    }
 
-    Rectangle {
-        anchors.fill: parent
-        visible: StreamingPreferences.backgroundSource !== StreamingPreferences.BGS_NONE
-        color: Qt.rgba(Theme.ink.r, Theme.ink.g, Theme.ink.b,
-                       StreamingPreferences.backgroundOverlayOpacity / 100.0)
-        z: -1
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "#090E17" }
+                GradientStop { position: 0.52; color: "#111C2D" }
+                GradientStop { position: 1.0; color: "#0B1018" }
+            }
+        }
+
+        Image {
+            anchors.fill: parent
+            visible: StreamingPreferences.backgroundSource !== StreamingPreferences.BGS_NONE
+            source: Window.window && Window.window.backgroundImageUrl !== ""
+                    ? Window.window.backgroundImageUrl
+                    : "qrc:/res/gura.png"
+            fillMode: Image.PreserveAspectCrop
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            visible: StreamingPreferences.backgroundSource !== StreamingPreferences.BGS_NONE
+            color: Qt.rgba(Theme.ink.r, Theme.ink.g, Theme.ink.b,
+                           StreamingPreferences.backgroundOverlayOpacity / 100.0)
+        }
     }
 
     Item {
@@ -299,7 +311,7 @@ FocusScope {
             bottomMargin: Theme.spaceSm
         }
 
-        Rectangle {
+        LiquidGlassBox {
             id: railBackground
 
             anchors {
@@ -309,12 +321,13 @@ FocusScope {
             width: settingsPage.compact ? body.width : Theme.railWidth
             height: settingsPage.compact ? 96 : body.height
 
-            // 分类栏底板。方角 + 1px 描边，不用硬投影：它贴着窗口左边，
-            // 投影只会在右侧和内容区挤在一起。
-            radius: 0
-            color: Theme.surfaceLayer
-            border.width: 1
-            border.color: Theme.line
+            backdrop: settingsPage.glassBackdrop
+            backdropColor: Theme.ink
+            radius: Theme.radiusCard
+            tintAmount: 48
+            tint: [0.08, 0.12, 0.19, 0.46]
+            fallbackColor: Theme.surfaceLayer
+            borderColor: Theme.line
 
             CategoryRail {
                 id: rail

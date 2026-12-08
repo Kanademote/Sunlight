@@ -40,6 +40,7 @@ GroupBox {
 
     background: Panel {
         fill: Theme.surfaceLayer
+        radius: Theme.radiusCard
         y: control.topPadding - control.bottomPadding
         width: control.width
         height: control.height - control.topPadding + control.bottomPadding

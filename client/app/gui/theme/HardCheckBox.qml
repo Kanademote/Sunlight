@@ -39,18 +39,17 @@ CheckBox {
         x: control.leftPadding
         y: control.topPadding + (control.availableHeight - height) / 2
 
-        radius: 0
-        color: control.checked ? Theme.accent : Theme.surface2
+        radius: 6
+        color: control.checked ? Theme.accent : Theme.surface
         border.width: 1
         border.color: !control.enabled ? Theme.line
-                    : control.checked ? Theme.accent
+                    : control.checked ? Theme.accentStrong
                     : (control.hovered ? Theme.accent : Theme.lineStrong)
         opacity: control.enabled ? 1.0 : 0.45
 
-        // 勾选态本身就是 accent 填充 + accent 描边，这圈边框腾不出来表达焦点，
-        // 所以焦点走外挂环。只有键盘/手柄带来的焦点才画，鼠标点一下不该冒出个框。
         FocusRing {
             visible: control.visualFocus
+            radius: 6
         }
 
         // Own clicks on the painted box. FluentWinUI3 can ignore a stationary
@@ -87,7 +86,7 @@ CheckBox {
                 y: parent.height * 0.52
                 width: parent.width * 0.30
                 height: 2
-                radius: 0
+                radius: 1
                 color: Theme.ink
                 transformOrigin: Item.Left
                 rotation: 45
@@ -98,7 +97,7 @@ CheckBox {
                 y: parent.height * 0.68
                 width: parent.width * 0.52
                 height: 2
-                radius: 0
+                radius: 1
                 color: Theme.ink
                 transformOrigin: Item.Left
                 rotation: -50

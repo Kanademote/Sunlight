@@ -1,5 +1,6 @@
 import QtQuick 2.0
 import QtQuick.Controls
+import QtQuick.Window
 
 import "theme"
 
@@ -13,14 +14,17 @@ Dialog {
 
     topPadding: Theme.spaceXl
     bottomPadding: Theme.spaceXl
-    // 左边多让出粗条的宽度，否则内容会压在粗条上
-    leftPadding: Theme.spaceXl + Theme.accentBar
+    leftPadding: Theme.spaceXl
     rightPadding: Theme.spaceXl
 
-    background: Panel {
-        fill: Theme.surfaceLayer
-        accentBarColor: Theme.accent
-        accentBarWidth: Theme.accentBar
+    background: LiquidGlassBox {
+        backdrop: Window.window ? Window.window.sceneBackdrop : null
+        backdropColor: Theme.ink
+        radius: Theme.radiusDialog
+        tintAmount: 56
+        tint: [0.09, 0.13, 0.20, 0.54]
+        fallbackColor: Theme.surface2Layer
+        borderColor: Theme.lineStrong
     }
 
     // 遮罩用 ink 而不是默认的半透明黑，和各页的壁纸遮罩同一个底色

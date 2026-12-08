@@ -28,7 +28,14 @@
         <file>gui/BackgroundSourceDialog.qml</file>
         <file>gui/CenteredGridView.qml</file>
         <file>gui/CliPair.qml</file>
+        <file>gui/LiquidGlass/qmldir</file>
+        <file>gui/LiquidGlass/GlassSurface.qml</file>
+        <file>gui/LiquidGlass/GlassEffect.qml</file>
+        <file>gui/LiquidGlass/material.js</file>
+        <file>gui/LiquidGlass/shaders/liquidglass.vert.qsb</file>
+        <file>gui/LiquidGlass/shaders/liquidglass.frag.qsb</file>
         <file>gui/theme/qmldir</file>
+        <file>gui/theme/LiquidGlassBox.qml</file>
         <file>gui/theme/Theme.qml</file>
         <file>gui/theme/Panel.qml</file>
         <file>gui/theme/FocusRing.qml</file>
