@@ -4,6 +4,8 @@
 #include <QMutex>
 #include <QObject>
 #include <QTimer>
+#include <QVariant>
+#include <QVariantMap>
 #include <memory>
 
 extern "C" {
