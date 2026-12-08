@@ -13,6 +13,7 @@ import WindowPlacement 1.0
 import WindowsWindowChrome 1.0
 import SunlightHostManager 1.0
 import SunlightNetworkManager 1.0
+import SunlightTrayManager 1.0
 
 import "theme"
 import "Brand.js" as Brand
@@ -148,8 +149,8 @@ ApplicationWindow {
         var startMaximized = windowPlacement.restore(
                     StreamingPreferences.uiDisplayMode === StreamingPreferences.UI_MAXIMIZED)
 
-        // Show the window according to the user's preferences
-        if (SystemProperties.hasDesktopEnvironment) {
+        // Show the window according to the user's preferences unless started minimized to tray
+        if (SystemProperties.hasDesktopEnvironment && !SunlightTrayManager.startMinimizedRequested) {
             if (StreamingPreferences.uiDisplayMode === StreamingPreferences.UI_FULLSCREEN) {
                 window.showFullScreen()
             }
@@ -164,13 +165,11 @@ ApplicationWindow {
             else {
                 window.show()
             }
-        } else {
-            window.showFullScreen()
         }
 
         // Let a fresh install choose its background before any other startup
-        // warning is opened. Existing installs and CLI launches skip this step.
-        if (runConfigChecks && !StreamingPreferences.backgroundSetupCompleted) {
+        // warning is opened. Existing installs, minimized starts, and CLI launches skip the picker.
+        if (runConfigChecks && !StreamingPreferences.backgroundSetupCompleted && !SunlightTrayManager.startMinimizedRequested) {
             Qt.callLater(function() { backgroundSourceDialog.open() })
         }
         else {
@@ -178,7 +177,19 @@ ApplicationWindow {
         }
     }
 
-    onClosing: windowPlacement.flush()
+    onClosing: function(close) {
+        windowPlacement.flush()
+        if (SunlightTrayManager.shouldInterceptClose()) {
+            close.accepted = false
+            SunlightTrayManager.hideMainWindow()
+            SunlightTrayManager.notifyMinimizedToTrayOnce()
+        }
+    }
+
+    function openAddPcDialog(remoteMode) {
+        addPcDialog.remotePeerMode = (remoteMode === true)
+        addPcDialog.open()
+    }
 
     function hasHardwareAccelerationChanged() {
         if (!SystemProperties.hasHardwareAcceleration && StreamingPreferences.videoDecoderSelection !== StreamingPreferences.VDS_FORCE_SOFTWARE) {
@@ -650,7 +661,9 @@ ApplicationWindow {
                     primary: stackView.currentItem instanceof HostDashboardView
                     text: stackView.currentItem instanceof HostDashboardView
                           ? qsTr("Client View")
-                          : (SunlightHostManager.hostRunning ? qsTr("Host: Live") : qsTr("This PC Host"))
+                          : (SunlightHostManager.pendingPairings.length > 0
+                             ? qsTr("Host (%1 pending)").arg(SunlightHostManager.pendingPairings.length)
+                             : (SunlightHostManager.hostRunning ? qsTr("Host: Live") : qsTr("This PC Host")))
                     onClicked: {
                         if (stackView.currentItem instanceof HostDashboardView) {
                             goBack()
@@ -658,6 +671,28 @@ ApplicationWindow {
                             navigateTo("qrc:/gui/HostDashboardView.qml", HostDashboardView)
                         }
                     }
+                }
+            }
+
+            NavigableToolButton {
+                id: scanLanButton
+                visible: stackView.currentItem instanceof PcView
+
+                iconSource: "qrc:/res/fluent/tb-search.svg"
+
+                ToolTip.delay: 600
+                ToolTip.timeout: 3000
+                ToolTip.visible: hovered
+                ToolTip.text: ComputerManager.lanScanActive
+                              ? qsTr("Scanning local network...")
+                              : qsTr("Scan local network")
+
+                onClicked: {
+                    ComputerManager.triggerLanScan(6000)
+                }
+
+                Keys.onDownPressed: {
+                    stackView.currentItem.forceActiveFocus(Qt.TabFocusReason)
                 }
             }
 
@@ -679,7 +714,7 @@ ApplicationWindow {
                 }
 
                 onClicked: {
-                    addPcDialog.open()
+                    window.openAddPcDialog(false)
                 }
 
                 Keys.onDownPressed: {
@@ -952,7 +987,146 @@ ApplicationWindow {
         standardButtons: Dialog.Yes | Dialog.No
         text: qsTr("Are you sure you want to quit?")
         // For keyboard/gamepad navigation
-        onAccepted: Qt.quit()
+        onAccepted: SunlightTrayManager.requestQuit()
+    }
+
+    NavigableDialog {
+        id: incomingPairingDialog
+        property string pairingId: ""
+        property string clientName: ""
+        property string clientAddress: ""
+        property string feedbackText: ""
+
+        standardButtons: Dialog.Cancel
+
+        onOpened: {
+            incomingPinField.clear()
+            incomingClientNameField.text = clientName
+            feedbackText = ""
+            incomingPinField.forceActiveFocus()
+        }
+
+        ColumnLayout {
+            spacing: Theme.spaceSm
+            width: 360
+
+            Text {
+                text: qsTr("Incoming Pairing Request")
+                color: Theme.text
+                font.family: Theme.fontSans
+                font.pointSize: Theme.fontCardTitle
+                font.weight: Font.Bold
+                Layout.fillWidth: true
+            }
+
+            Text {
+                text: qsTr("Device %1 (%2) wants to pair with this PC. Enter the 4-digit PIN shown on that client to authorize:")
+                      .arg(incomingPairingDialog.clientName !== "" ? incomingPairingDialog.clientName : qsTr("Unknown Device"))
+                      .arg(incomingPairingDialog.clientAddress !== "" ? incomingPairingDialog.clientAddress : qsTr("Peer"))
+                color: Theme.textDim
+                font.family: Theme.fontSans
+                font.pointSize: Theme.fontBody
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+
+            HardTextField {
+                id: incomingPinField
+                placeholderText: qsTr("4-digit PIN")
+                maximumLength: 4
+                Layout.fillWidth: true
+                Keys.onReturnPressed: approveIncomingBtn.clicked()
+            }
+
+            HardTextField {
+                id: incomingClientNameField
+                placeholderText: qsTr("Device Display Name (optional)")
+                Layout.fillWidth: true
+            }
+
+            Text {
+                visible: incomingPairingDialog.feedbackText !== ""
+                text: incomingPairingDialog.feedbackText
+                color: Theme.danger
+                font.family: Theme.fontSans
+                font.pointSize: Theme.fontCaption
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.spaceSm
+
+                HardButton {
+                    id: approveIncomingBtn
+                    primary: true
+                    enabled: incomingPinField.text.length === 4
+                    text: qsTr("Approve Pairing")
+                    Layout.fillWidth: true
+                    onClicked: {
+                        SunlightHostManager.submitPin(
+                            incomingPinField.text,
+                            incomingPairingDialog.pairingId,
+                            incomingClientNameField.text)
+                    }
+                }
+
+                HardButton {
+                    text: qsTr("Reject")
+                    onClicked: {
+                        SunlightHostManager.rejectPairing(incomingPairingDialog.pairingId)
+                        incomingPairingDialog.close()
+                    }
+                }
+
+                HardButton {
+                    text: qsTr("Host Panel")
+                    onClicked: {
+                        incomingPairingDialog.close()
+                        navigateTo("qrc:/gui/HostDashboardView.qml", HostDashboardView)
+                    }
+                }
+            }
+        }
+    }
+
+    Connections {
+        target: SunlightHostManager
+        function onNewPairingRequestDetected(pairingId, clientName, address) {
+            if (!window.visible) {
+                return
+            }
+            if (stackView.currentItem instanceof HostDashboardView) {
+                return
+            }
+            incomingPairingDialog.pairingId = pairingId
+            incomingPairingDialog.clientName = clientName
+            incomingPairingDialog.clientAddress = address
+            incomingPairingDialog.open()
+        }
+        function onPinResult(ok, message) {
+            if (incomingPairingDialog.opened) {
+                if (ok) {
+                    incomingPairingDialog.close()
+                } else {
+                    incomingPairingDialog.feedbackText = message
+                }
+            }
+        }
+    }
+
+    Connections {
+        target: SunlightTrayManager
+        function onShowHostDashboardRequested() {
+            window.navigateTo("qrc:/gui/HostDashboardView.qml", HostDashboardView)
+        }
+        function onOpenPairingApprovalRequested(pairingId, clientName, address) {
+            incomingPairingDialog.pairingId = pairingId
+            incomingPairingDialog.clientName = clientName
+            incomingPairingDialog.clientAddress = address
+            incomingPairingDialog.open()
+        }
     }
 
     // HACK: This belongs in StreamSegue but keeping a dialog around after the parent

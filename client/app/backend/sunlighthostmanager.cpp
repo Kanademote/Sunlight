@@ -2,7 +2,6 @@
 #include "dpapisecret.h"
 
 #include <QCoreApplication>
-#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -50,6 +49,12 @@ SunlightHostManager::SunlightHostManager(QObject* parent)
     settings.beginGroup(SETTINGS_GROUP);
     m_CustomBinaryPath = settings.value("binaryPath").toString();
     m_BasePort = qBound(1030, settings.value("basePort", 47989).toInt(), 65500);
+    m_HostDisplayName = settings.value("hostDisplayName", QHostInfo::localHostName()).toString().trimmed();
+    if (m_HostDisplayName.isEmpty()) {
+        m_HostDisplayName = QHostInfo::localHostName();
+    }
+    m_HostEncoder = settings.value("hostEncoder").toString().trimmed();
+    m_HostCaptureMethod = settings.value("hostCaptureMethod").toString().trimmed();
     m_AutoStart = settings.value("autoStart", false).toBool();
     m_UseSystemService = settings.value("useSystemService", false).toBool();
     bool legacyPlain = false;
@@ -363,6 +368,63 @@ bool SunlightHostManager::autoStartHost() const
     return m_AutoStart;
 }
 
+QString SunlightHostManager::hostDisplayName() const
+{
+    return m_HostDisplayName;
+}
+
+void SunlightHostManager::setHostDisplayName(const QString& name)
+{
+    const QString trimmed = name.trimmed().isEmpty() ? QHostInfo::localHostName() : name.trimmed();
+    if (m_HostDisplayName == trimmed) {
+        return;
+    }
+    m_HostDisplayName = trimmed;
+    QSettings settings;
+    settings.beginGroup(SETTINGS_GROUP);
+    settings.setValue("hostDisplayName", m_HostDisplayName);
+    settings.endGroup();
+    emit configChanged();
+}
+
+QString SunlightHostManager::hostEncoder() const
+{
+    return m_HostEncoder;
+}
+
+void SunlightHostManager::setHostEncoder(const QString& encoder)
+{
+    const QString trimmed = encoder.trimmed();
+    if (m_HostEncoder == trimmed) {
+        return;
+    }
+    m_HostEncoder = trimmed;
+    QSettings settings;
+    settings.beginGroup(SETTINGS_GROUP);
+    settings.setValue("hostEncoder", m_HostEncoder);
+    settings.endGroup();
+    emit configChanged();
+}
+
+QString SunlightHostManager::hostCaptureMethod() const
+{
+    return m_HostCaptureMethod;
+}
+
+void SunlightHostManager::setHostCaptureMethod(const QString& method)
+{
+    const QString trimmed = method.trimmed();
+    if (m_HostCaptureMethod == trimmed) {
+        return;
+    }
+    m_HostCaptureMethod = trimmed;
+    QSettings settings;
+    settings.beginGroup(SETTINGS_GROUP);
+    settings.setValue("hostCaptureMethod", m_HostCaptureMethod);
+    settings.endGroup();
+    emit configChanged();
+}
+
 void SunlightHostManager::setAutoStartHost(bool enabled)
 {
     if (m_AutoStart == enabled) {
@@ -411,9 +473,14 @@ bool SunlightHostManager::ensureManagedConfigAndCreds(const QString& binPath)
     const QString pkeyPath = QDir(hostDir).filePath(QStringLiteral("cakey.pem"));
     const QString logPath = QDir(hostDir).filePath(QStringLiteral("sunshine.log"));
 
-    const QMap<QString, QString> managedValues = {
+    const QString displayName = m_HostDisplayName.trimmed().isEmpty()
+            ? QHostInfo::localHostName()
+            : m_HostDisplayName.trimmed();
+
+    QMap<QString, QString> managedValues = {
         { QStringLiteral("system_tray"), QStringLiteral("disabled") },
         { QStringLiteral("port"), QString::number(m_BasePort) },
+        { QStringLiteral("sunshine_name"), displayName },
         { QStringLiteral("origin_web_ui_allowed"), QStringLiteral("pc") },
         { QStringLiteral("file_state"), QDir::toNativeSeparators(statePath) },
         { QStringLiteral("credentials_file"), QDir::toNativeSeparators(credsPath) },
@@ -421,9 +488,14 @@ bool SunlightHostManager::ensureManagedConfigAndCreds(const QString& binPath)
         { QStringLiteral("pkey"), QDir::toNativeSeparators(pkeyPath) },
         { QStringLiteral("log_path"), QDir::toNativeSeparators(logPath) },
     };
+    if (!m_HostEncoder.isEmpty()) {
+        managedValues.insert(QStringLiteral("encoder"), m_HostEncoder);
+    }
+    if (!m_HostCaptureMethod.isEmpty()) {
+        managedValues.insert(QStringLiteral("capture"), m_HostCaptureMethod);
+    }
 
     QStringList existingLines;
-    bool hasSunshineName = false;
     if (QFileInfo::exists(confPath)) {
         QFile inFile(confPath);
         if (inFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
@@ -450,9 +522,9 @@ bool SunlightHostManager::ensureManagedConfigAndCreds(const QString& binPath)
             continue;
         }
         const QString key = rawLine.left(eqIdx).trimmed();
-        if (key == QStringLiteral("sunshine_name")) {
-            hasSunshineName = true;
-            mergedLines.append(rawLine);
+        if ((key == QStringLiteral("encoder") && m_HostEncoder.isEmpty()) ||
+            (key == QStringLiteral("capture") && m_HostCaptureMethod.isEmpty())) {
+            continue;
         } else if (managedValues.contains(key)) {
             if (!writtenKeys.contains(key)) {
                 mergedLines.append(key + QStringLiteral(" = ") + managedValues.value(key));
@@ -463,9 +535,6 @@ bool SunlightHostManager::ensureManagedConfigAndCreds(const QString& binPath)
         }
     }
 
-    if (!hasSunshineName) {
-        mergedLines.append(QStringLiteral("sunshine_name = ") + QHostInfo::localHostName());
-    }
     for (auto it = managedValues.constBegin(); it != managedValues.constEnd(); ++it) {
         if (!writtenKeys.contains(it.key())) {
             mergedLines.append(it.key() + QStringLiteral(" = ") + it.value());
@@ -708,10 +777,27 @@ void SunlightHostManager::postApiJson(const QString& path, const QByteArray& bod
     });
 }
 
+void SunlightHostManager::deleteApiJson(const QString& path, std::function<void(bool, int, const QByteArray&)> cb)
+{
+    QNetworkReply* reply = m_Nam->deleteResource(makeApiRequest(path));
+    connect(reply, &QNetworkReply::finished, this, [reply, cb = std::move(cb)]() {
+        const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const bool ok = reply->error() == QNetworkReply::NoError && code >= 200 && code < 300;
+        const QByteArray resp = reply->readAll();
+        reply->deleteLater();
+        cb(ok, code, resp);
+    });
+}
+
 void SunlightHostManager::refreshStatus()
 {
     refreshServiceState();
     if (!hostRunning()) {
+        if (!m_PendingPairings.isEmpty()) {
+            m_PendingPairings.clear();
+            m_SeenPairingIds.clear();
+            emit statusChanged();
+        }
         return;
     }
 
@@ -721,12 +807,34 @@ void SunlightHostManager::refreshStatus()
         }
         const QJsonObject obj = QJsonDocument::fromJson(body).object();
         QVariantList list;
+        QSet<QString> currentIds;
+        struct NewReq { QString id; QString name; QString addr; };
+        QList<NewReq> newlyDetected;
+
         const QJsonArray arr = obj.value(QStringLiteral("pairings")).toArray();
         for (const QJsonValue& v : arr) {
-            list.append(v.toObject().toVariantMap());
+            const QVariantMap map = v.toObject().toVariantMap();
+            list.append(map);
+            const QString id = map.value(QStringLiteral("id")).toString();
+            if (!id.isEmpty()) {
+                currentIds.insert(id);
+                if (!m_SeenPairingIds.contains(id)) {
+                    m_SeenPairingIds.insert(id);
+                    newlyDetected.append({
+                        id,
+                        map.value(QStringLiteral("name")).toString(),
+                        map.value(QStringLiteral("address")).toString()
+                    });
+                }
+            }
         }
+        m_SeenPairingIds.intersect(currentIds);
         m_PendingPairings = list;
         emit statusChanged();
+
+        for (const auto& req : newlyDetected) {
+            emit newPairingRequestDetected(req.id, req.name, req.addr);
+        }
     });
 
     pollApiJson(QStringLiteral("/api/clients/list"), [this](bool ok, const QByteArray& body) {
@@ -798,11 +906,50 @@ void SunlightHostManager::submitPin(const QString& pin, const QString& pairingId
                 });
 }
 
+void SunlightHostManager::rejectPairing(const QString& pairingId)
+{
+    QString effectivePairingId = pairingId.trimmed();
+    if (effectivePairingId.isEmpty() && !m_PendingPairings.isEmpty()) {
+        effectivePairingId = m_PendingPairings.first().toMap().value(QStringLiteral("id")).toString();
+    }
+    if (effectivePairingId.isEmpty()) {
+        return;
+    }
+
+    QJsonObject payload;
+    payload.insert(QStringLiteral("pairing_id"), effectivePairingId);
+    const QByteArray body = QJsonDocument(payload).toJson(QJsonDocument::Compact);
+
+    QNetworkReply* reply = m_Nam->sendCustomRequest(makeApiRequest(QStringLiteral("/api/pin")),
+                                                  QByteArrayLiteral("DELETE"),
+                                                  body);
+    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+        const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const bool ok = reply->error() == QNetworkReply::NoError && code >= 200 && code < 300;
+        reply->deleteLater();
+        if (ok) {
+            emit pinResult(false, tr("Pairing request rejected."));
+        }
+        refreshStatus();
+    });
+}
+
 void SunlightHostManager::unpairClient(const QString& uuid)
 {
     QJsonObject payload;
     payload.insert(QStringLiteral("uuid"), uuid);
     postApiJson(QStringLiteral("/api/clients/unpair"), QJsonDocument(payload).toJson(QJsonDocument::Compact),
+                [this](bool, int, const QByteArray&) {
+                    refreshStatus();
+                });
+}
+
+void SunlightHostManager::setClientEnabled(const QString& uuid, bool enabled)
+{
+    QJsonObject payload;
+    payload.insert(QStringLiteral("uuid"), uuid);
+    payload.insert(QStringLiteral("enabled"), enabled);
+    postApiJson(QStringLiteral("/api/clients/update"), QJsonDocument(payload).toJson(QJsonDocument::Compact),
                 [this](bool, int, const QByteArray&) {
                     refreshStatus();
                 });
@@ -816,7 +963,74 @@ void SunlightHostManager::unpairAllClients()
                 });
 }
 
-void SunlightHostManager::openWebUi()
+void SunlightHostManager::saveHostApp(int index, const QString& name, const QString& cmd, const QString& workingDir, bool autoDetach)
 {
-    QDesktopServices::openUrl(QUrl(webUiUrl()));
+    const QString trimmedName = name.trimmed();
+    if (trimmedName.isEmpty()) {
+        emit appOperationResult(false, tr("Application name cannot be empty."));
+        return;
+    }
+
+    QJsonObject payload;
+    payload.insert(QStringLiteral("index"), index);
+    payload.insert(QStringLiteral("name"), trimmedName);
+    payload.insert(QStringLiteral("cmd"), cmd.trimmed());
+    payload.insert(QStringLiteral("working-dir"), workingDir.trimmed());
+    payload.insert(QStringLiteral("auto-detach"), autoDetach);
+    payload.insert(QStringLiteral("output"), QString());
+
+    postApiJson(QStringLiteral("/api/apps"), QJsonDocument(payload).toJson(QJsonDocument::Compact),
+                [this, trimmedName](bool ok, int code, const QByteArray& resp) {
+                    const QJsonObject obj = QJsonDocument::fromJson(resp).object();
+                    const bool accepted = ok && obj.value(QStringLiteral("status")).toBool(true);
+                    if (accepted) {
+                        emit appOperationResult(true, tr("Saved application '%1'.").arg(trimmedName));
+                        refreshStatus();
+                    } else {
+                        const QString err = obj.value(QStringLiteral("error")).toString(
+                            tr("Failed to save application (HTTP %1)").arg(code));
+                        emit appOperationResult(false, err);
+                    }
+                });
+}
+
+void SunlightHostManager::deleteHostApp(int index)
+{
+    if (index < 0) {
+        return;
+    }
+    deleteApiJson(QStringLiteral("/api/apps/%1").arg(index),
+                  [this](bool ok, int code, const QByteArray& resp) {
+                      const QJsonObject obj = QJsonDocument::fromJson(resp).object();
+                      const bool accepted = ok && obj.value(QStringLiteral("status")).toBool(true);
+                      if (accepted) {
+                          emit appOperationResult(true, tr("Application removed."));
+                          refreshStatus();
+                      } else {
+                          const QString err = obj.value(QStringLiteral("error")).toString(
+                              tr("Failed to remove application (HTTP %1)").arg(code));
+                          emit appOperationResult(false, err);
+                      }
+                  });
+}
+
+void SunlightHostManager::saveHostConfigAndRestart(const QString& displayName, const QString& encoder, const QString& captureMethod)
+{
+    setHostDisplayName(displayName);
+    setHostEncoder(encoder);
+    setHostCaptureMethod(captureMethod);
+
+    m_ResolvedBinaryPath = detectHostBinary();
+    if (!hostInstalled()) {
+        m_LastError = tr("Sunshine host executable not found.");
+        emit statusChanged();
+        return;
+    }
+    if (!ensureManagedConfigAndCreds(m_ResolvedBinaryPath)) {
+        emit statusChanged();
+        return;
+    }
+    if (hostRunning()) {
+        restartHost();
+    }
 }

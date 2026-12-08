@@ -11,6 +11,7 @@ import SdlGamepadKeyNavigation 1.0
 import ComputerManager 1.0
 import SystemProperties 1.0
 import ImageUtils 1.0
+import SunlightTrayManager 1.0
 
 // 这六个分类保留在同一文件中，以维持现有 LegacySettingsPage 翻译上下文。
 // 视觉和交互已经迁移到 SettingsCard / SettingsRow / ToggleRow。
@@ -203,6 +204,33 @@ Column {
             description: qsTr("Restore the previous window position and size the next time Moonlight starts.")
             checked: StreamingPreferences.rememberWindowPosition
             onToggled: function(value) { StreamingPreferences.rememberWindowPosition = value }
+        }
+
+        ToggleRow {
+            applicable: SystemProperties.hasDesktopEnvironment && SunlightTrayManager.trayAvailable
+            title: qsTr("Minimize to system tray when closing window")
+            searchKeywords: "minimize to system tray background resident service"
+            description: qsTr("Keep Sunlight running in the system tray so the local streaming host stays online and incoming pairing alerts remain active.")
+            checked: SunlightTrayManager.minimizeToTray
+            onToggled: function(value) { SunlightTrayManager.minimizeToTray = value }
+        }
+
+        ToggleRow {
+            applicable: SystemProperties.hasDesktopEnvironment && SunlightTrayManager.trayAvailable
+            title: qsTr("Start minimized in the system tray")
+            searchKeywords: "start minimized system tray silent"
+            description: qsTr("Launch directly into the system tray without opening the main window.")
+            checked: SunlightTrayManager.startMinimized
+            onToggled: function(value) { SunlightTrayManager.startMinimized = value }
+        }
+
+        ToggleRow {
+            applicable: SystemProperties.isWindows && SunlightTrayManager.trayAvailable
+            title: qsTr("Launch Sunlight when Windows starts")
+            searchKeywords: "windows startup autostart boot tray"
+            description: qsTr("Automatically start Sunlight minimized in the system tray when signing in to Windows.")
+            checked: SunlightTrayManager.launchAtWindowsStartup
+            onToggled: function(value) { SunlightTrayManager.launchAtWindowsStartup = value }
         }
     }
 
@@ -785,19 +813,12 @@ Column {
         title: qsTr("Network")
 
         ToggleRow {
-            title: qsTr("Automatically find PCs on the local network (Recommended)")
-            searchKeywords: "Automatically find PCs on the local network (Recommended)"
-            checked: StreamingPreferences.enableMdns
+            title: qsTr("Scan local network once on startup")
+            searchKeywords: "Scan local network once on startup mdns discovery"
+            description: qsTr("Disabled by default. When enabled, Sunlight performs one automatic LAN scan when opened; otherwise use the manual 'Scan LAN' button.")
+            checked: StreamingPreferences.scanLanOnStartup
             onToggled: function(value) {
-                if (StreamingPreferences.enableMdns === value) {
-                    return
-                }
-
-                StreamingPreferences.enableMdns = value
-                if (window.pollingActive) {
-                    ComputerManager.stopPollingAsync()
-                    ComputerManager.startPolling()
-                }
+                StreamingPreferences.scanLanOnStartup = value
             }
         }
 

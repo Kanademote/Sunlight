@@ -91,6 +91,7 @@ static QString getStartupApplicationDir(const char* argv0)
 #include "backend/systemproperties.h"
 #include "backend/sunlighthostmanager.h"
 #include "backend/sunlightnetworkmanager.h"
+#include "backend/sunlighttraymanager.h"
 #include "backend/usbforwardingenvironment.h"
 #include "backend/usbforwardingbackend.h"
 #include "streaming/session.h"
@@ -1098,8 +1099,8 @@ int main(int argc, char *argv[])
     // Set our app name for SDL to use with PulseAudio and PipeWire. This matches what we
     // provide as our app name to libsoundio too. On SDL 2.0.18+, SDL_APP_NAME is also used
     // for screensaver inhibitor reporting.
-    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_APP_NAME, "Moonlight V+ for PC");
-    SDL_SetHint(SDL_HINT_APP_NAME, "Moonlight V+ for PC");
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_APP_NAME, "Sunlight");
+    SDL_SetHint(SDL_HINT_APP_NAME, "Sunlight");
 
     // SDL will try to lock the mouse cursor on Wayland if it's not visible in order to
     // support applications that assume they can warp the cursor (which isn't possible
@@ -1152,7 +1153,7 @@ int main(int argc, char *argv[])
 #endif
 
     QApplication app(argc, argv);
-    QGuiApplication::setApplicationDisplayName(QStringLiteral("Moonlight V+ for PC"));
+    QGuiApplication::setApplicationDisplayName(QStringLiteral("Sunlight"));
 
     // Declare this before the QML engine so SDL's video and EGL references
     // outlive Qt Quick, but are released before QGuiApplication. Initialization
@@ -1353,6 +1354,7 @@ int main(int argc, char *argv[])
 
     // Register our C++ types for QML
     qmlRegisterType<ComputerModel>("ComputerModel", 1, 0, "ComputerModel");
+    qmlRegisterType<ComputerFilterModel>("ComputerFilterModel", 1, 0, "ComputerFilterModel");
     qmlRegisterType<AppModel>("AppModel", 1, 0, "AppModel");
     qmlRegisterUncreatableType<Session>("Session", 1, 0, "Session", "Session cannot be created from QML");
     qmlRegisterSingletonType<ComputerManager>("ComputerManager", 1, 0,
@@ -1386,6 +1388,14 @@ int main(int argc, char *argv[])
                                                              QQmlEngine::CppOwnership);
                                                          return SunlightNetworkManager::instance();
                                                      });
+    qmlRegisterSingletonType<SunlightTrayManager>("SunlightTrayManager", 1, 0,
+                                                  "SunlightTrayManager",
+                                                  [](QQmlEngine*, QJSEngine*) -> QObject* {
+                                                      QQmlEngine::setObjectOwnership(
+                                                          SunlightTrayManager::instance(),
+                                                          QQmlEngine::CppOwnership);
+                                                      return SunlightTrayManager::instance();
+                                                  });
     qmlRegisterSingletonType<UsbForwardingEnvironment>("UsbForwardingEnvironment", 1, 0,
                                                        "UsbForwardingEnvironment",
                                                        [](QQmlEngine*, QJSEngine*) -> QObject* {
@@ -1631,6 +1641,11 @@ int main(int argc, char *argv[])
 #endif
 
     if (hasGUI) {
+        if (commandLineParserResult == GlobalCommandLineParser::NormalStartRequested) {
+            app.setQuitOnLastWindowClosed(false);
+            SunlightTrayManager::instance()->setCliStartMinimized(parser.startMinimized());
+        }
+
         engine.rootContext()->setContextProperty("initialView", initialView);
         engine.rootContext()->setContextProperty("runConfigChecks", commandLineParserResult == GlobalCommandLineParser::NormalStartRequested);
 
@@ -1638,6 +1653,12 @@ int main(int argc, char *argv[])
         engine.load(QUrl(QStringLiteral("qrc:/gui/main.qml")));
         if (engine.rootObjects().isEmpty())
             return -1;
+
+        if (commandLineParserResult == GlobalCommandLineParser::NormalStartRequested) {
+            if (auto* rootWindow = qobject_cast<QWindow*>(engine.rootObjects().first())) {
+                SunlightTrayManager::instance()->initialize(rootWindow, parser.startMinimized());
+            }
+        }
 
 #ifdef Q_OS_DARWIN
         // 主界面去掉了系统标题栏的底色，那条 56px 的工具栏就是标题栏。但系统的标题栏

@@ -1,5 +1,6 @@
 #include "streamingpreferences.h"
 #include "utils.h"
+#include "backend/sunlighttraymanager.h"
 #include <Limelight.h>
 
 #include <QSettings>
@@ -33,6 +34,7 @@
 #define SER_VIDEODEC "videodec"
 #define SER_WINDOWMODE "windowmode"
 #define SER_MDNS "mdns"
+#define SER_SCAN_LAN_ON_STARTUP "scanLanOnStartup"
 #define SER_QUITAPPAFTER "quitAppAfter"
 #define SER_ABSTOUCHMODE "abstouchmode"
 #define SER_NATIVETOUCHPAD "nativeTouchpad"
@@ -286,7 +288,8 @@ void StreamingPreferences::reload()
     gameOptimizations = settings.value(SER_GAMEOPTS, true).toBool();
     playAudioOnHost = settings.value(SER_HOSTAUDIO, false).toBool();
     multiController = settings.value(SER_MULTICONT, true).toBool();
-    enableMdns = settings.value(SER_MDNS, true).toBool();
+    enableMdns = settings.value(SER_MDNS, false).toBool();
+    scanLanOnStartup = settings.value(SER_SCAN_LAN_ON_STARTUP, false).toBool();
     quitAppAfter = settings.value(SER_QUITAPPAFTER, false).toBool();
     mouseMode = loadMouseMode(settings);
     m_HasMouseModeLaunchOverride = false;
@@ -648,6 +651,8 @@ bool StreamingPreferences::retranslate()
         // it is probably app startup. There's nothing to refresh.
     }
 
+    SunlightTrayManager::instance()->refreshMenuStrings();
+
     return true;
 }
 
@@ -793,6 +798,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_HOSTAUDIO, playAudioOnHost);
     settings.setValue(SER_MULTICONT, multiController);
     settings.setValue(SER_MDNS, enableMdns);
+    settings.setValue(SER_SCAN_LAN_ON_STARTUP, scanLanOnStartup);
     settings.setValue(SER_QUITAPPAFTER, quitAppAfter);
     saveMouseMode(settings, m_HasMouseModeLaunchOverride ? m_PersistedMouseMode : mouseMode);
     settings.setValue(SER_ABSTOUCHMODE, absoluteTouchMode);

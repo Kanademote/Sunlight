@@ -188,9 +188,14 @@ ComputerManager::ComputerManager(StreamingPreferences* prefs)
     : m_Prefs(prefs),
       m_PollingRef(0),
       m_MdnsBrowser(nullptr),
+      m_LanScanTimer(new QTimer(this)),
+      m_StartupLanScanDone(false),
+      m_LanScanActive(false),
       m_CompatFetcher(nullptr),
       m_NeedsDelayedFlush(false)
 {
+    m_LanScanTimer->setSingleShot(true);
+    connect(m_LanScanTimer, &QTimer::timeout, this, &ComputerManager::stopLanScan);
     QSettings settings;
 
     // If there's a hosts backup copy, we must have failed to commit
@@ -275,8 +280,7 @@ ComputerManager::~ComputerManager()
     }
 
     // Delete the browser to stop discovery
-    delete m_MdnsBrowser;
-    m_MdnsBrowser = nullptr;
+    stopLanScan();
 
     // Interrupt polling
     for (ComputerPollingEntry* entry : std::as_const(m_PollEntries)) {
@@ -408,35 +412,87 @@ QHostAddress ComputerManager::getBestGlobalAddressV6(QVector<QHostAddress> &addr
 
 void ComputerManager::startPolling()
 {
-    QWriteLocker lock(&m_Lock);
+    {
+        QWriteLocker lock(&m_Lock);
 
-    if (++m_PollingRef > 1) {
-        return;
+        if (++m_PollingRef > 1) {
+            return;
+        }
+
+        // Start polling threads for each known host
+        QMapIterator<QString, NvComputer*> i(m_KnownHosts);
+        while (i.hasNext()) {
+            i.next();
+            startPollingComputer(i.value());
+        }
     }
 
-    if (m_Prefs->enableMdns) {
-        // Start an MDNS query for GameStream hosts
-        m_MdnsServer.reset(new QMdnsEngine::Server());
-        m_MdnsBrowser = new QMdnsEngine::Browser(m_MdnsServer.data(), "_nvstream._tcp.local.");
-        connect(m_MdnsBrowser, &QMdnsEngine::Browser::serviceAdded,
-                this, [this](const QMdnsEngine::Service& service) {
-            qInfo() << "Discovered mDNS host:" << service.hostname();
-
-            MdnsPendingComputer* pendingComputer = new MdnsPendingComputer(m_MdnsServer, service);
-            connect(pendingComputer, &MdnsPendingComputer::resolvedHost,
-                    this, &ComputerManager::handleMdnsServiceResolved);
-            m_PendingResolution.append(pendingComputer);
-        });
+    // Automatic continuous background LAN mDNS scanning is disabled by default.
+    // Perform at most one bounded LAN discovery scan on startup when opted in.
+    if (!m_StartupLanScanDone && m_Prefs->scanLanOnStartup) {
+        m_StartupLanScanDone = true;
+        triggerLanScan(6000);
     }
-    else {
-        qWarning() << "mDNS is disabled by user preference";
+}
+
+void ComputerManager::triggerLanScan(int durationMs)
+{
+    bool stateChanged = false;
+    {
+        QWriteLocker lock(&m_Lock);
+        if (!m_MdnsServer) {
+            m_MdnsServer.reset(new QMdnsEngine::Server());
+        }
+        if (!m_MdnsBrowser) {
+            m_MdnsBrowser = new QMdnsEngine::Browser(m_MdnsServer.data(), "_nvstream._tcp.local.");
+            connect(m_MdnsBrowser, &QMdnsEngine::Browser::serviceAdded,
+                    this, [this](const QMdnsEngine::Service& service) {
+                qInfo() << "Discovered mDNS host:" << service.hostname();
+
+                MdnsPendingComputer* pendingComputer = new MdnsPendingComputer(m_MdnsServer, service);
+                connect(pendingComputer, &MdnsPendingComputer::resolvedHost,
+                        this, &ComputerManager::handleMdnsServiceResolved);
+                m_PendingResolution.append(pendingComputer);
+            });
+        }
+        if (!m_LanScanActive) {
+            m_LanScanActive = true;
+            stateChanged = true;
+        }
     }
 
-    // Start polling threads for each known host
-    QMapIterator<QString, NvComputer*> i(m_KnownHosts);
-    while (i.hasNext()) {
-        i.next();
-        startPollingComputer(i.value());
+    m_LanScanTimer->start(qBound(2000, durationMs, 30000));
+    if (stateChanged) {
+        emit lanScanActiveChanged();
+    }
+}
+
+void ComputerManager::stopLanScan()
+{
+    if (m_LanScanTimer) {
+        m_LanScanTimer->stop();
+    }
+
+    bool stateChanged = false;
+    {
+        QWriteLocker lock(&m_Lock);
+        while (!m_PendingResolution.isEmpty()) {
+            MdnsPendingComputer* computer = m_PendingResolution.first();
+            computer->deleteLater();
+            m_PendingResolution.removeFirst();
+        }
+        delete m_MdnsBrowser;
+        m_MdnsBrowser = nullptr;
+        m_MdnsServer.reset();
+
+        if (m_LanScanActive) {
+            m_LanScanActive = false;
+            stateChanged = true;
+        }
+    }
+
+    if (stateChanged) {
+        emit lanScanActiveChanged();
     }
 }
 
@@ -757,24 +813,14 @@ void ComputerManager::quitRunningApp(NvComputer* computer)
 
 void ComputerManager::stopPollingAsync()
 {
+    stopLanScan();
+
     QWriteLocker lock(&m_Lock);
 
     Q_ASSERT(m_PollingRef > 0);
     if (--m_PollingRef > 0) {
         return;
     }
-
-    // Delete machines that haven't been resolved yet
-    while (!m_PendingResolution.isEmpty()) {
-        MdnsPendingComputer* computer = m_PendingResolution.first();
-        computer->deleteLater();
-        m_PendingResolution.removeFirst();
-    }
-
-    // Delete the browser and server to stop discovery and refresh polling
-    delete m_MdnsBrowser;
-    m_MdnsBrowser = nullptr;
-    m_MdnsServer.reset();
 
     // Interrupt all threads, but don't wait for them to terminate
     for (ComputerPollingEntry* entry : std::as_const(m_PollEntries)) {

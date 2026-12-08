@@ -2,12 +2,15 @@
 #include "streaming/session.h"
 
 #include <QAbstractListModel>
+#include <QSortFilterProxyModel>
 #include <QVariantList>
 
 class ComputerModel : public QAbstractListModel
 {
     Q_OBJECT
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
 
+public:
     enum Roles
     {
         NameRole = Qt::UserRole,
@@ -21,11 +24,13 @@ class ComputerModel : public QAbstractListModel
         SunlightPeerIdRole,
         IsSunlightRemoteRole,
         TransportModeRole,
-        TunnelRttRole
+        TunnelRttRole,
+        SourceIndexRole
     };
 
-public:
     explicit ComputerModel(QObject* object = nullptr);
+
+    int count() const { return m_Computers.count(); }
 
     // Must be called before any QAbstractListModel functions
     Q_INVOKABLE void initialize(ComputerManager* computerManager);
@@ -62,6 +67,7 @@ public:
 signals:
     void pairingCompleted(QVariant error);
     void connectionTestCompleted(int result, QString blockedPorts);
+    void countChanged();
 
 private slots:
     void handleComputerStateChanged(NvComputer* computer);
@@ -71,4 +77,28 @@ private slots:
 private:
     QVector<NvComputer*> m_Computers;
     ComputerManager* m_ComputerManager;
+};
+
+class ComputerFilterModel : public QSortFilterProxyModel
+{
+    Q_OBJECT
+    Q_PROPERTY(bool remoteOnly READ remoteOnly WRITE setRemoteOnly NOTIFY remoteOnlyChanged)
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
+
+public:
+    explicit ComputerFilterModel(QObject* parent = nullptr);
+
+    bool remoteOnly() const { return m_RemoteOnly; }
+    void setRemoteOnly(bool remoteOnly);
+    int count() const { return rowCount(); }
+
+signals:
+    void remoteOnlyChanged();
+    void countChanged();
+
+protected:
+    bool filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const override;
+
+private:
+    bool m_RemoteOnly = false;
 };

@@ -164,7 +164,9 @@ QString AutoUpdateChecker::getPreferredAssetSuffix() const
 QString AutoUpdateChecker::getExpectedAssetSuffix() const
 {
 #if defined(Q_OS_WIN32)
-    return QStringLiteral("-Windows-%1.zip").arg(getCurrentBuildArch());
+    return isPortableInstall()
+        ? QStringLiteral("-Windows-%1.zip").arg(getCurrentBuildArch())
+        : QStringLiteral("-Windows-%1.exe").arg(getCurrentBuildArch());
 #elif defined(Q_OS_DARWIN)
     return QStringLiteral(".dmg");
 #elif defined(APP_IMAGE)
@@ -186,7 +188,9 @@ bool AutoUpdateChecker::isPortableInstall() const
 QString AutoUpdateChecker::getExpectedAssetPrefix() const
 {
 #if defined(Q_OS_WIN32)
-    return QStringLiteral("Sunlight-v");
+    return isPortableInstall()
+        ? QStringLiteral("Sunlight-v")
+        : QStringLiteral("Sunlight-Setup-v");
 #else
     return QString();
 #endif

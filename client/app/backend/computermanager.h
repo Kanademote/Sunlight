@@ -211,6 +211,8 @@ class ComputerManager : public QObject
 {
     Q_OBJECT
 
+    Q_PROPERTY(bool lanScanActive READ isLanScanActive NOTIFY lanScanActiveChanged)
+
     friend class DeferredHostDeletionTask;
     friend class PendingAddTask;
     friend class PendingSunlightPeerAddTask;
@@ -225,6 +227,12 @@ public:
     Q_INVOKABLE void startPolling();
 
     Q_INVOKABLE void stopPollingAsync();
+
+    Q_INVOKABLE void triggerLanScan(int durationMs = 6000);
+
+    Q_INVOKABLE void stopLanScan();
+
+    bool isLanScanActive() const { return m_LanScanActive; }
 
     Q_INVOKABLE void addNewHostManually(QString address);
 
@@ -251,6 +259,8 @@ public:
 
 signals:
     void computerStateChanged(NvComputer* computer);
+
+    void lanScanActiveChanged();
 
     void pairingCompleted(NvComputer* computer, QString error);
 
@@ -282,6 +292,9 @@ private:
     QHash<QString, NvComputer> m_LastSerializedHosts; // Protected by m_DelayedFlushMutex
     QSharedPointer<QMdnsEngine::Server> m_MdnsServer;
     QMdnsEngine::Browser* m_MdnsBrowser;
+    QTimer* m_LanScanTimer;
+    bool m_StartupLanScanDone;
+    bool m_LanScanActive;
     QVector<MdnsPendingComputer*> m_PendingResolution;
     CompatFetcher m_CompatFetcher;
     DelayedFlushThread* m_DelayedFlushThread;

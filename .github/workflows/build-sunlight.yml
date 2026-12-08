@@ -287,6 +287,19 @@ jobs:
           }
           Write-Host "qmllint type resolution check passed."
 
+      - name: Compile Simplified Chinese translation (.qm)
+        shell: pwsh
+        run: |
+          $lrelease = Join-Path $env:QT_ROOT_DIR "bin/lrelease.exe"
+          if (-not (Test-Path $lrelease)) {
+            throw "Qt lrelease.exe not found at $lrelease"
+          }
+          & $lrelease client/app/languages/qml_zh_CN.ts -qm client/app/languages/qml_zh_CN.qm
+          if ($LASTEXITCODE -ne 0) {
+            throw "lrelease failed ($LASTEXITCODE)"
+          }
+          Write-Host "Compiled qml_zh_CN.qm cleanly."
+
       - name: Configure & Compile Sunlight.exe (with sccache + jom)
         env:
           SCCACHE_GHA_ENABLED: "true"
@@ -348,9 +361,10 @@ jobs:
           }
 
           Write-Host "=== SMOKE TESTS ==="
-          $out = & "$dist/Sunlight.exe" --help 2>&1
+          $out = & "$dist/Sunlight.exe" --help 2>&1 | Out-String
           $out | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "Sunlight.exe --help failed ($LASTEXITCODE)" }
+          if ($out -notmatch '--minimized') { throw "Sunlight.exe --help missing --minimized option" }
 
           & "$dist/sunlight-server.exe" --help
           if ($LASTEXITCODE -ne 0) { throw "sunlight-server.exe --help failed ($LASTEXITCODE)" }
@@ -369,6 +383,29 @@ jobs:
 
           Compress-Archive -Path "$dist\*" -DestinationPath "dist/Sunlight-v0.2.0-Windows-x64.zip" -Force
 
+      - name: Build Windows Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+            if ($cmd) {
+              $iscc = $cmd.Source
+            } else {
+              Write-Host "ISCC.exe not found; installing Inno Setup via Chocolatey..."
+              choco install innosetup --no-progress -y
+              if ($LASTEXITCODE -ne 0) { throw "Failed to install Inno Setup" }
+            }
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup compiler ISCC.exe still not found"
+          }
+          & $iscc scripts/installer/Sunlight.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+          $exe = Get-Item "dist/Sunlight-Setup-v0.2.0-Windows-x64.exe"
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash
+          Write-Host "Built installer: $($exe.FullName) ($($exe.Length) bytes, SHA256=$hash)"
+
       - name: Upload unified Sunlight-Windows-x64 bundle
         uses: actions/upload-artifact@v4
         with:
@@ -381,4 +418,11 @@ jobs:
         with:
           name: Sunlight-v0.2.0-Windows-x64-zip
           path: dist/Sunlight-v0.2.0-Windows-x64.zip
+          if-no-files-found: error
+
+      - name: Upload Sunlight Windows Installer (EXE)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sunlight-Setup-v0.2.0-Windows-x64-exe
+          path: dist/Sunlight-Setup-v0.2.0-Windows-x64.exe
           if-no-files-found: error

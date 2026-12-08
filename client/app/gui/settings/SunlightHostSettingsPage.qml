@@ -90,7 +90,7 @@ Column {
         SettingsRow {
             title: qsTr("Host Base Port")
             searchKeywords: "sunshine base port 47989"
-            description: qsTr("Default 47989 (HTTPS 47984, Web UI %1, RTSP 48010, UDP 47998-48000).")
+            description: qsTr("Default 47989 (HTTPS 47984, Control API %1, RTSP 48010, UDP 47998-48000).")
                          .arg(SunlightHostManager.hostBasePort + 1)
 
             RowLayout {
@@ -115,15 +115,34 @@ Column {
         }
 
         SettingsRow {
-            title: qsTr("Sunshine Web Configuration")
-            searchKeywords: "sunshine web ui configuration"
-            description: qsTr("Open the full Sunshine Web UI (%1) in your default browser for advanced encoder and application settings.")
-                         .arg(SunlightHostManager.webUiUrl)
+            title: qsTr("Host Display Name & Streaming Parameters")
+            searchKeywords: "host display name encoder capture method"
+            description: qsTr("Current Host Name: %1 · Encoder: %2 · Capture: %3")
+                         .arg(SunlightHostManager.hostDisplayName !== "" ? SunlightHostManager.hostDisplayName : qsTr("Default"))
+                         .arg(SunlightHostManager.hostEncoder !== "" ? SunlightHostManager.hostEncoder : qsTr("Automatic"))
+                         .arg(SunlightHostManager.hostCaptureMethod !== "" ? SunlightHostManager.hostCaptureMethod : qsTr("Automatic"))
 
-            HardButton {
-                enabled: SunlightHostManager.hostRunning
-                text: qsTr("Open Web UI")
-                onClicked: SunlightHostManager.openWebUi()
+            RowLayout {
+                spacing: Theme.spaceSm
+
+                HardTextField {
+                    id: settingsHostNameField
+                    text: SunlightHostManager.hostDisplayName
+                    placeholderText: qsTr("PC Host Name")
+                    Layout.preferredWidth: 180
+                }
+
+                HardButton {
+                    primary: true
+                    enabled: SunlightHostManager.hostRunning && settingsHostNameField.text.trim() !== ""
+                    text: qsTr("Apply & Restart")
+                    onClicked: {
+                        SunlightHostManager.saveHostConfigAndRestart(
+                            settingsHostNameField.text.trim(),
+                            SunlightHostManager.hostEncoder,
+                            SunlightHostManager.hostCaptureMethod)
+                    }
+                }
             }
         }
     }

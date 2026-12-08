@@ -20,8 +20,10 @@ class SunlightHostManager : public QObject
     Q_PROPERTY(bool serviceRunning READ serviceRunning NOTIFY statusChanged)
     Q_PROPERTY(QString hostBinaryPath READ hostBinaryPath WRITE setHostBinaryPath NOTIFY configChanged)
     Q_PROPERTY(int hostBasePort READ hostBasePort WRITE setHostBasePort NOTIFY configChanged)
+    Q_PROPERTY(QString hostDisplayName READ hostDisplayName WRITE setHostDisplayName NOTIFY configChanged)
+    Q_PROPERTY(QString hostEncoder READ hostEncoder WRITE setHostEncoder NOTIFY configChanged)
+    Q_PROPERTY(QString hostCaptureMethod READ hostCaptureMethod WRITE setHostCaptureMethod NOTIFY configChanged)
     Q_PROPERTY(bool autoStartHost READ autoStartHost WRITE setAutoStartHost NOTIFY configChanged)
-    Q_PROPERTY(QString webUiUrl READ webUiUrl NOTIFY configChanged)
     Q_PROPERTY(QVariantList pendingPairings READ pendingPairings NOTIFY statusChanged)
     Q_PROPERTY(QVariantList pairedClients READ pairedClients NOTIFY statusChanged)
     Q_PROPERTY(QVariantList apps READ apps NOTIFY statusChanged)
@@ -48,10 +50,18 @@ public:
     int hostBasePort() const;
     void setHostBasePort(int port);
 
+    QString hostDisplayName() const;
+    void setHostDisplayName(const QString& name);
+
+    QString hostEncoder() const;
+    void setHostEncoder(const QString& encoder);
+
+    QString hostCaptureMethod() const;
+    void setHostCaptureMethod(const QString& method);
+
     bool autoStartHost() const;
     void setAutoStartHost(bool enabled);
 
-    QString webUiUrl() const;
     QVariantList pendingPairings() const { return m_PendingPairings; }
     QVariantList pairedClients() const { return m_PairedClients; }
     QVariantList apps() const { return m_Apps; }
@@ -65,15 +75,21 @@ public:
     Q_INVOKABLE void uninstallSystemService();
     Q_INVOKABLE void refreshStatus();
     Q_INVOKABLE void submitPin(const QString& pin, const QString& pairingId, const QString& clientName = QString());
+    Q_INVOKABLE void rejectPairing(const QString& pairingId);
     Q_INVOKABLE void unpairClient(const QString& uuid);
+    Q_INVOKABLE void setClientEnabled(const QString& uuid, bool enabled);
     Q_INVOKABLE void unpairAllClients();
-    Q_INVOKABLE void openWebUi();
+    Q_INVOKABLE void saveHostApp(int index, const QString& name, const QString& cmd, const QString& workingDir, bool autoDetach);
+    Q_INVOKABLE void deleteHostApp(int index);
+    Q_INVOKABLE void saveHostConfigAndRestart(const QString& displayName, const QString& encoder, const QString& captureMethod);
     Q_INVOKABLE void redetectHostBinary();
 
 signals:
     void statusChanged();
     void configChanged();
     void pinResult(bool ok, const QString& message);
+    void appOperationResult(bool ok, const QString& message);
+    void newPairingRequestDetected(const QString& pairingId, const QString& clientName, const QString& address);
 
 private slots:
     void handleProcessStarted();
@@ -90,14 +106,19 @@ private:
     QString configFilePath() const;
     QString ensureApiPassword();
     bool ensureManagedConfigAndCreds(const QString& binPath);
+    QString webUiUrl() const;
     QNetworkRequest makeApiRequest(const QString& path) const;
     void pollApiJson(const QString& path, std::function<void(bool, const QByteArray&)> cb);
     void postApiJson(const QString& path, const QByteArray& body, std::function<void(bool, int, const QByteArray&)> cb);
+    void deleteApiJson(const QString& path, std::function<void(bool, int, const QByteArray&)> cb);
 
     QString m_CustomBinaryPath;
     QString m_ResolvedBinaryPath;
     QString m_ServiceBinaryPath;
     int m_BasePort = 47989;
+    QString m_HostDisplayName;
+    QString m_HostEncoder;
+    QString m_HostCaptureMethod;
     bool m_AutoStart = false;
     bool m_UseSystemService = false;
     bool m_ServiceInstalled = false;
@@ -111,6 +132,7 @@ private:
     QTimer* m_PollTimer = nullptr;
 
     QVariantList m_PendingPairings;
+    QSet<QString> m_SeenPairingIds;
     QVariantList m_PairedClients;
     QVariantList m_Apps;
     QString m_RecentLogs;

@@ -17,6 +17,8 @@ FocusScope {
 
     property string pinFeedbackText: ""
     property bool pinFeedbackOk: false
+    property string appFeedbackText: ""
+    property bool appFeedbackOk: false
 
     // Hidden helper to copy Peer ID to system clipboard cleanly in Qt6 QML
     TextEdit {
@@ -58,14 +60,14 @@ FocusScope {
 
             // 1. Sunshine Host Engine Card
             SettingsCard {
-                title: qsTr("Sunshine Host Engine")
-                subtitle: qsTr("Manage the built-in Sunshine streaming host on this PC. Clients on LAN or remote P2P/Relay can stream this desktop and apps.")
+                title: qsTr("Built-in Host Engine")
+                subtitle: qsTr("Manage the integrated streaming host on this PC. Clients on LAN or remote P2P/Relay can stream this desktop and apps without any external browser UI.")
 
                 SettingsRow {
                     title: qsTr("Engine Status")
                     description: SunlightHostManager.hostInstalled
                                  ? qsTr("Binary: %1 (Base Port %2)").arg(SunlightHostManager.hostBinaryPath).arg(SunlightHostManager.hostBasePort)
-                                 : qsTr("Sunshine executable was not found alongside Sunlight. Configure its path in Settings -> Host Engine.")
+                                 : qsTr("Host executable was not found alongside Sunlight. Configure its path in Settings -> Host Engine.")
 
                     RowLayout {
                         spacing: Theme.spaceSm
@@ -103,12 +105,6 @@ FocusScope {
                             enabled: SunlightHostManager.hostRunning
                             text: qsTr("Restart")
                             onClicked: SunlightHostManager.restartHost()
-                        }
-
-                        HardButton {
-                            enabled: SunlightHostManager.hostRunning
-                            text: qsTr("Web UI")
-                            onClicked: SunlightHostManager.openWebUi()
                         }
                     }
                 }
@@ -218,17 +214,59 @@ FocusScope {
                 }
             }
 
-            // 3. Quick PIN Pairing Card
+            // 3. Client PIN Pairing Authorization Card
             SettingsCard {
                 title: qsTr("Client PIN Pairing")
                 subtitle: SunlightHostManager.pendingPairings.length > 0
-                          ? qsTr("%1 pending pairing request(s) ready for PIN approval.").arg(SunlightHostManager.pendingPairings.length)
-                          : qsTr("Start pairing on a Moonlight or Sunlight client, then enter the 4-digit PIN shown on that client.")
+                          ? qsTr("%1 pending pairing request(s) waiting for PIN authorization.").arg(SunlightHostManager.pendingPairings.length)
+                          : qsTr("Initiate pairing on any Sunlight or Moonlight client, then enter the 4-digit PIN here to authorize access.")
+
+                Repeater {
+                    model: SunlightHostManager.pendingPairings
+                    delegate: SettingsRow {
+                        required property var modelData
+                        title: qsTr("Pending Request: %1").arg(modelData.name || modelData.address || qsTr("Client"))
+                        description: qsTr("Address: %1 · Session ID: %2")
+                                     .arg(modelData.address || "-")
+                                     .arg(modelData.id || "")
+
+                        RowLayout {
+                            spacing: Theme.spaceSm
+
+                            HardTextField {
+                                id: requestPinField
+                                placeholderText: qsTr("4-digit PIN")
+                                maximumLength: 4
+                                Layout.preferredWidth: 100
+                            }
+
+                            HardTextField {
+                                id: requestNameField
+                                text: modelData.name || ""
+                                placeholderText: qsTr("Device Name")
+                                Layout.preferredWidth: 140
+                            }
+
+                            HardButton {
+                                primary: true
+                                enabled: SunlightHostManager.hostRunning && requestPinField.text.length === 4
+                                text: qsTr("Approve")
+                                onClicked: SunlightHostManager.submitPin(requestPinField.text, modelData.id || "", requestNameField.text)
+                            }
+
+                            HardButton {
+                                enabled: SunlightHostManager.hostRunning
+                                text: qsTr("Reject")
+                                onClicked: SunlightHostManager.rejectPairing(modelData.id || "")
+                            }
+                        }
+                    }
+                }
 
                 SettingsRow {
-                    title: qsTr("Approve Pending Client")
+                    title: qsTr("Manual PIN Authorization")
                     description: SunlightHostManager.pendingPairings.length > 0
-                                 ? qsTr("Pending request from %1").arg(SunlightHostManager.pendingPairings[0].address || "client")
+                                 ? qsTr("Or submit a 4-digit PIN manually for the active pairing request.")
                                  : qsTr("Waiting for incoming pairing request...")
 
                     RowLayout {
@@ -265,7 +303,7 @@ FocusScope {
                 }
             }
 
-            // 4. Paired Clients & Logs Card
+            // 4. Paired Clients Card
             SettingsCard {
                 title: qsTr("Paired Clients (%1)").arg(SunlightHostManager.pairedClients.length)
                 subtitle: qsTr("Manage devices authorized to stream from this PC.")
@@ -277,9 +315,18 @@ FocusScope {
                         title: modelData.name || qsTr("Paired Device")
                         description: qsTr("UUID: %1").arg(modelData.uuid || "")
 
-                        HardButton {
-                            text: qsTr("Unpair")
-                            onClicked: SunlightHostManager.unpairClient(modelData.uuid)
+                        RowLayout {
+                            spacing: Theme.spaceSm
+
+                            HardButton {
+                                text: modelData.enabled === false ? qsTr("Enable") : qsTr("Disable")
+                                onClicked: SunlightHostManager.setClientEnabled(modelData.uuid, modelData.enabled === false)
+                            }
+
+                            HardButton {
+                                text: qsTr("Unpair")
+                                onClicked: SunlightHostManager.unpairClient(modelData.uuid)
+                            }
                         }
                     }
                 }
@@ -287,13 +334,13 @@ FocusScope {
                 SettingsRow {
                     applicable: SunlightHostManager.pairedClients.length === 0
                     title: qsTr("No Paired Clients")
-                    description: qsTr("Pair a local or remote Sunlight/Moonlight client using the PIN card above.")
+                    description: qsTr("Pair a local or remote Sunlight client using the PIN card above.")
                 }
 
                 SettingsRow {
                     applicable: SunlightHostManager.pairedClients.length > 0
                     title: qsTr("Revoke All Clients")
-                    description: qsTr("Remove every paired client certificate from Sunshine.")
+                    description: qsTr("Remove every paired client certificate from the local host.")
 
                     HardButton {
                         text: qsTr("Unpair All")
@@ -302,9 +349,182 @@ FocusScope {
                 }
             }
 
+            // 5. Native Host Streaming Parameters
+            SettingsCard {
+                title: qsTr("Host Streaming Parameters")
+                subtitle: qsTr("Configure host display name, hardware encoder, and screen capture method directly in Sunlight.")
+
+                SettingsRow {
+                    title: qsTr("Host Display Name")
+                    description: qsTr("Name advertised to clients on LAN and P2P lists.")
+
+                    HardTextField {
+                        id: hostNameField
+                        text: SunlightHostManager.hostDisplayName
+                        placeholderText: qsTr("PC Host Name")
+                        Layout.preferredWidth: 220
+                    }
+                }
+
+                SettingsRow {
+                    title: qsTr("Video Encoder")
+                    description: qsTr("Leave Automatic or pick NVIDIA NVENC, Intel QuickSync, AMD AMF, or Software.")
+
+                    AutoResizingComboBox {
+                        id: encoderBox
+                        model: [
+                            { label: qsTr("Automatic"), val: "" },
+                            { label: "NVIDIA NVENC", val: "nvenc" },
+                            { label: "Intel QuickSync", val: "quicksync" },
+                            { label: "AMD AMF / VCE", val: "amdvce" },
+                            { label: qsTr("Software (x264)"), val: "software" }
+                        ]
+                        textRole: "label"
+                        currentIndex: {
+                            for (var i = 0; i < model.length; ++i) {
+                                if (model[i].val === SunlightHostManager.hostEncoder) return i
+                            }
+                            return 0
+                        }
+                    }
+                }
+
+                SettingsRow {
+                    title: qsTr("Capture Method")
+                    description: qsTr("Windows Graphics Capture (WGC) supports HDR & multi-monitor well; DXGI Desktop Duplication offers minimal latency.")
+
+                    RowLayout {
+                        spacing: Theme.spaceSm
+
+                        AutoResizingComboBox {
+                            id: captureBox
+                            model: [
+                                { label: qsTr("Automatic"), val: "" },
+                                { label: "DXGI Desktop Duplication", val: "ddx" },
+                                { label: "Windows Graphics Capture (WGC)", val: "wgc" }
+                            ]
+                            textRole: "label"
+                            currentIndex: {
+                                for (var i = 0; i < model.length; ++i) {
+                                    if (model[i].val === SunlightHostManager.hostCaptureMethod) return i
+                                }
+                                return 0
+                            }
+                        }
+
+                        HardButton {
+                            primary: true
+                            enabled: SunlightHostManager.hostRunning
+                            text: qsTr("Save & Restart Host")
+                            onClicked: {
+                                var enc = encoderBox.model[encoderBox.currentIndex].val
+                                var cap = captureBox.model[captureBox.currentIndex].val
+                                SunlightHostManager.saveHostConfigAndRestart(hostNameField.text, enc, cap)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. Shared Applications Management
+            SettingsCard {
+                title: qsTr("Shared Applications (%1)").arg(SunlightHostManager.apps.length)
+                subtitle: qsTr("Applications exposed by this host to paired remote and LAN clients.")
+
+                Repeater {
+                    model: SunlightHostManager.apps
+                    delegate: SettingsRow {
+                        required property var modelData
+                        required property int index
+                        title: modelData.name || qsTr("Application")
+                        description: modelData.cmd && modelData.cmd !== ""
+                                     ? modelData.cmd
+                                     : qsTr("Desktop Session (Built-in)")
+
+                        HardButton {
+                            enabled: SunlightHostManager.hostRunning && (modelData.name !== "Desktop" || index > 0)
+                            text: qsTr("Remove")
+                            onClicked: SunlightHostManager.deleteHostApp(index)
+                        }
+                    }
+                }
+
+                SettingsRow {
+                    title: qsTr("Add Application")
+                    description: qsTr("Expose a new game or program without opening an external browser.")
+
+                    ColumnLayout {
+                        spacing: Theme.spaceXs
+                        Layout.preferredWidth: 420
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Theme.spaceXs
+
+                            HardTextField {
+                                id: newAppNameField
+                                placeholderText: qsTr("App Name")
+                                Layout.preferredWidth: 130
+                            }
+
+                            HardTextField {
+                                id: newAppCmdField
+                                placeholderText: qsTr("Command / .exe Path")
+                                Layout.fillWidth: true
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Theme.spaceXs
+
+                            HardTextField {
+                                id: newAppDirField
+                                placeholderText: qsTr("Working Directory (optional)")
+                                Layout.fillWidth: true
+                            }
+
+                            HardButton {
+                                primary: true
+                                enabled: SunlightHostManager.hostRunning && newAppNameField.text.trim() !== ""
+                                text: qsTr("Add App")
+                                onClicked: {
+                                    SunlightHostManager.saveHostApp(
+                                        -1,
+                                        newAppNameField.text.trim(),
+                                        newAppCmdField.text.trim(),
+                                        newAppDirField.text.trim(),
+                                        true)
+                                    newAppNameField.clear()
+                                    newAppCmdField.clear()
+                                    newAppDirField.clear()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SettingsRow {
+                    applicable: hostDashboard.appFeedbackText !== ""
+                    title: hostDashboard.appFeedbackOk ? qsTr("Application Updated") : qsTr("Application Error")
+                    description: hostDashboard.appFeedbackText
+                }
+            }
+
+            // 7. Host Engine Logs
             SettingsCard {
                 title: qsTr("Host Engine Logs")
-                subtitle: qsTr("Live tail from Sunshine management API.")
+                subtitle: qsTr("Live tail from the built-in host management API.")
+
+                SettingsRow {
+                    title: qsTr("Refresh Host State & Logs")
+                    description: qsTr("Pull latest paired clients, apps, and host diagnostic logs.")
+
+                    HardButton {
+                        text: qsTr("Refresh Now")
+                        onClicked: SunlightHostManager.refreshStatus()
+                    }
+                }
 
                 Item {
                     width: parent.width
@@ -324,7 +544,7 @@ FocusScope {
                                 readOnly: true
                                 text: SunlightHostManager.recentLogs !== ""
                                       ? SunlightHostManager.recentLogs
-                                      : qsTr("Start the host engine to view live Sunshine logs.")
+                                      : qsTr("Start the host engine to view live host logs.")
                                 color: Theme.textDim
                                 font.family: Theme.fontMono
                                 font.pointSize: Theme.fontCaption
@@ -346,6 +566,10 @@ FocusScope {
             if (ok) {
                 pinInput.clear()
             }
+        }
+        function onAppOperationResult(ok, message) {
+            hostDashboard.appFeedbackOk = ok
+            hostDashboard.appFeedbackText = message
         }
     }
 }

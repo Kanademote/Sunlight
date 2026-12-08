@@ -140,11 +140,18 @@ private:
     QMap<QString, QStringList> m_Choices;
 };
 
-GlobalCommandLineParser::GlobalCommandLineParser() : m_DisableGamepadUiNavigation(false) {}
+GlobalCommandLineParser::GlobalCommandLineParser()
+    : m_DisableGamepadUiNavigation(false),
+      m_StartMinimized(false) {}
 
 bool GlobalCommandLineParser::disableGamepadUiNavigation() const
 {
     return m_DisableGamepadUiNavigation;
+}
+
+bool GlobalCommandLineParser::startMinimized() const
+{
+    return m_StartMinimized;
 }
 
 GlobalCommandLineParser::~GlobalCommandLineParser()
@@ -157,7 +164,7 @@ GlobalCommandLineParser::ParseResult GlobalCommandLineParser::parse(const QStrin
     parser.setupCommonOptions();
     parser.setApplicationDescription(
         "\n"
-        "Starts Moonlight normally if no arguments are given.\n"
+        "Starts Sunlight normally if no arguments are given.\n"
         "\n"
         "Available actions:\n"
         "  list            List the available apps on a host\n"
@@ -165,12 +172,14 @@ GlobalCommandLineParser::ParseResult GlobalCommandLineParser::parse(const QStrin
         "  stream          Start streaming an app\n"
         "  pair            Pair a new host\n"
         "\n"
-        "See 'moonlight <action> --help' for help of specific action."
+        "See 'sunlight <action> --help' for help of specific action."
     );
     parser.addPositionalArgument("action", "Action to execute", "<action>");
-    parser.addFlagOption("disable-ui-gamepad", "disable gamepad navigation in the Moonlight UI");
+    parser.addFlagOption("disable-ui-gamepad", "disable gamepad navigation in the Sunlight UI");
+    parser.addFlagOption("minimized", "start minimized in the system tray");
     parser.parse(args);
     m_DisableGamepadUiNavigation = parser.isSet("disable-ui-gamepad");
+    m_StartMinimized = parser.isSet("minimized");
     auto posArgs = parser.positionalArguments();
 
     if (posArgs.isEmpty()) {

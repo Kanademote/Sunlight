@@ -226,6 +226,7 @@ public:
     Q_PROPERTY(bool playAudioOnHost MEMBER playAudioOnHost NOTIFY playAudioOnHostChanged)
     Q_PROPERTY(bool multiController MEMBER multiController NOTIFY multiControllerChanged)
     Q_PROPERTY(bool enableMdns MEMBER enableMdns NOTIFY enableMdnsChanged)
+    Q_PROPERTY(bool scanLanOnStartup MEMBER scanLanOnStartup NOTIFY scanLanOnStartupChanged)
     Q_PROPERTY(bool quitAppAfter MEMBER quitAppAfter NOTIFY quitAppAfterChanged)
     enum MouseMode
     {
@@ -319,6 +320,7 @@ public:
     bool playAudioOnHost;
     bool multiController;
     bool enableMdns;
+    bool scanLanOnStartup;
     bool quitAppAfter;
     MouseMode mouseMode;
     MouseMode getMouseMode() const { return mouseMode; }
@@ -403,6 +405,7 @@ signals:
     void multiControllerChanged();
     void unsupportedFpsChanged();
     void enableMdnsChanged();
+    void scanLanOnStartupChanged();
     void quitAppAfterChanged();
     void mouseModeChanged();
     void absoluteTouchModeChanged();

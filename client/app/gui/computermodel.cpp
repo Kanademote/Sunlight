@@ -20,6 +20,7 @@ void ComputerModel::initialize(ComputerManager* computerManager)
             this, &ComputerModel::handlePairingCompleted);
 
     m_Computers = m_ComputerManager->getComputers();
+    emit countChanged();
 }
 
 QVariant ComputerModel::data(const QModelIndex& index, int role) const
@@ -56,6 +57,8 @@ QVariant ComputerModel::data(const QModelIndex& index, int role) const
         return computer->sunlightTunnel.active ? computer->sunlightTunnel.transportMode : QString();
     case TunnelRttRole:
         return computer->sunlightTunnel.active ? computer->sunlightTunnel.rttMs : 0;
+    case SourceIndexRole:
+        return index.row();
     case DetailsRole: {
         QString state, pairState;
 
@@ -135,6 +138,7 @@ QHash<int, QByteArray> ComputerModel::roleNames() const
     names[IsSunlightRemoteRole] = "isSunlightRemote";
     names[TransportModeRole] = "transportMode";
     names[TunnelRttRole] = "tunnelRtt";
+    names[SourceIndexRole] = "sourceIndex";
 
     return names;
 }
@@ -246,6 +250,7 @@ void ComputerModel::deleteComputer(int computerIndex)
     m_Computers.removeAt(computerIndex);
 
     endRemoveRows();
+    emit countChanged();
 }
 
 class DeferredWakeHostTask : public QRunnable
@@ -333,12 +338,43 @@ void ComputerModel::handleComputerStateChanged(NvComputer* computer)
         beginResetModel();
         m_Computers = newComputerList;
         endResetModel();
+        emit countChanged();
     }
     else {
         // Let the view know that this specific computer changed
         int index = m_Computers.indexOf(computer);
         emit dataChanged(createIndex(index, 0), createIndex(index, 0));
     }
+}
+
+ComputerFilterModel::ComputerFilterModel(QObject* parent)
+    : QSortFilterProxyModel(parent)
+{
+    connect(this, &QAbstractItemModel::rowsInserted, this, &ComputerFilterModel::countChanged);
+    connect(this, &QAbstractItemModel::rowsRemoved, this, &ComputerFilterModel::countChanged);
+    connect(this, &QAbstractItemModel::modelReset, this, &ComputerFilterModel::countChanged);
+    connect(this, &QAbstractItemModel::layoutChanged, this, &ComputerFilterModel::countChanged);
+}
+
+void ComputerFilterModel::setRemoteOnly(bool remoteOnly)
+{
+    if (m_RemoteOnly == remoteOnly) {
+        return;
+    }
+    m_RemoteOnly = remoteOnly;
+    invalidateFilter();
+    emit remoteOnlyChanged();
+    emit countChanged();
+}
+
+bool ComputerFilterModel::filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const
+{
+    if (!sourceModel()) {
+        return false;
+    }
+    const QModelIndex idx = sourceModel()->index(sourceRow, 0, sourceParent);
+    const bool isRemote = idx.data(ComputerModel::IsSunlightRemoteRole).toBool();
+    return isRemote == m_RemoteOnly;
 }
 
 #include "computermodel.moc"

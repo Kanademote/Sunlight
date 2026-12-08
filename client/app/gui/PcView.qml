@@ -1,12 +1,12 @@
-import QtQuick 2.9
+import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts 1.3
-import QtQuick.Window 2.2
+import QtQuick.Layouts
+import QtQuick.Window
 import Qt.labs.platform 1.1
 import QtCore
 
 import ComputerModel 1.0
-
+import ComputerFilterModel 1.0
 import ComputerManager 1.0
 import StreamingPreferences 1.0
 import SystemProperties 1.0
@@ -16,11 +16,17 @@ import ImageUtils 1.0
 import "theme"
 import "Brand.js" as Brand
 
-CenteredGridView {
+FocusScope {
+    id: pcView
+
     // 这一页自带壁纸，main.qml 不用再垫一层
     readonly property bool usesOwnBackground: true
-    property ComputerModel computerModel : createModel()
+    property ComputerModel computerModel: createModel()
     readonly property string currentBgUrl: backgroundImage.currentImageUrl
+    objectName: qsTr("Computers")
+
+    focus: true
+    activeFocusOnTab: true
 
     function reloadBackgroundFromPreferences(forceRefresh) {
         backgroundImage.reloadFromPreferences(forceRefresh === true)
@@ -39,49 +45,25 @@ CenteredGridView {
         return true
     }
 
-    // 壁纸由这一页负责抓取和刷新，但整个窗口都要用，所以每次变化都同步给 ApplicationWindow。
-    // 这样离开这一页之后（连接进度页、退出页、设置页）背景不会突然变成一块纯色。
     onCurrentBgUrlChanged: {
         if (Window.window) {
             Window.window.backgroundImageUrl = currentBgUrl
         }
     }
 
-    id: pcGrid
-    focus: true
-    activeFocusOnTab: true
-    topMargin: 72   // 工具栏 56 + 一格间距
-    bottomMargin: 5
-    cellWidth: 240; cellHeight: 280;
-    objectName: qsTr("Computers")
-
-    Component.onCompleted: {
-        // Don't show any highlighted item until interacting with them.
-        // We do this here instead of onActivated to avoid losing the user's
-        // selection when backing out of a different page of the app.
-        currentIndex = -1
-    }
-
-    // Note: Any initialization done here that is critical for streaming must
-    // also be done in CliStartStreamSegue.qml, since this code does not run
-    // for command-line initiated streams.
     StackView.onActivated: {
-        // Setup signals on CM
         ComputerManager.computerAddCompleted.connect(addComplete)
-
-        // Highlight the first item if a gamepad is connected
-        if (SdlGamepadKeyNavigation.gamepadUiNavigationEnabled() &&
-            currentIndex === -1 && SdlGamepadKeyNavigation.getConnectedGamepads() > 0) {
-            currentIndex = 0
-        }
-
         backgroundImage.reloadFromPreferences(false)
-    }
 
-    Connections {
-        target: StreamingPreferences
-        function onBackgroundConfigurationChanged() {
-            pcGrid.reloadBackgroundFromPreferences(true)
+        if (SdlGamepadKeyNavigation.gamepadUiNavigationEnabled() &&
+            SdlGamepadKeyNavigation.getConnectedGamepads() > 0) {
+            if (onlineModel.count > 0 && onlineGrid.currentIndex === -1) {
+                onlineGrid.currentIndex = 0
+                onlineGrid.forceActiveFocus()
+            } else if (lanModel.count > 0 && lanGrid.currentIndex === -1) {
+                lanGrid.currentIndex = 0
+                lanGrid.forceActiveFocus()
+            }
         }
     }
 
@@ -89,12 +71,16 @@ CenteredGridView {
         ComputerManager.computerAddCompleted.disconnect(addComplete)
     }
 
-    function pairingComplete(error)
-    {
-        // Close the PIN dialog
+    Connections {
+        target: StreamingPreferences
+        function onBackgroundConfigurationChanged() {
+            pcView.reloadBackgroundFromPreferences(true)
+        }
+    }
+
+    function pairingComplete(error) {
         pairDialog.close()
 
-        // Display a failed dialog if we got an error
         if (error !== undefined) {
             errorDialog.text = error
             errorDialog.helpText = ""
@@ -102,15 +88,13 @@ CenteredGridView {
         }
     }
 
-    function addComplete(success, detectedPortBlocking)
-    {
+    function addComplete(success, detectedPortBlocking) {
         if (!success) {
             errorDialog.text = qsTr("Unable to connect to the specified PC.")
 
             if (detectedPortBlocking) {
                 errorDialog.text += "\n\n" + Brand.text(qsTr("This PC's Internet connection is blocking Moonlight. Streaming over the Internet may not work while connected to this network."))
-            }
-            else {
+            } else {
                 errorDialog.helpText = qsTr("Click the Help button for possible solutions.")
             }
 
@@ -118,21 +102,15 @@ CenteredGridView {
         }
     }
 
-    function createModel()
-    {
-        var model = Qt.createQmlObject('import ComputerModel 1.0; ComputerModel {}', parent, '')
+    function createModel() {
+        var model = Qt.createQmlObject('import ComputerModel 1.0; ComputerModel {}', pcView, '')
         model.initialize(ComputerManager)
         model.pairingCompleted.connect(pairingComplete)
         model.connectionTestCompleted.connect(testConnectionDialog.connectionTestComplete)
         return model
     }
 
-    function openAppView(computerIndex, computerName, showHiddenGames)
-    {
-        // 造不出来时 createObject 返回 null，push(null) 只会往日志里丢一句
-        // 「nothing to push」就完了 —— 界面上表现为「点了没反应」，非常难查。
-        // status 和 createObject 的返回值都要看：status 只说明文件加载成功了，
-        // 实例化本身还可能失败（属性赋值出错等）。
+    function openAppView(computerIndex, computerName, showHiddenGames) {
         function fail(reason) {
             console.error("Failed to open AppView.qml: " + reason)
             errorDialog.text = qsTr("Unable to open the app list for %1.").arg(computerName)
@@ -160,11 +138,9 @@ CenteredGridView {
         stackView.push(appView)
     }
 
-    function showAddressSelectionForComputer(computerIndex, computerName, openAppAfterSelection)
-    {
+    function showAddressSelectionForComputer(computerIndex, computerName, openAppAfterSelection) {
         var addresses = computerModel.getConnectionAddressesForComputer(computerIndex)
 
-        // 列表里第一项是「自动」这个伪条目，判断有没有可选地址得数真地址。
         var realAddressCount = 0
         for (var i = 0; i < addresses.length; i++) {
             if (!addresses[i].isAuto) {
@@ -186,7 +162,6 @@ CenteredGridView {
             return
         }
 
-        // 预选交给 SelectAddressDialog 自己按 isActive 算
         selectAddressDialog.pcIndex = computerIndex
         selectAddressDialog.pcName = computerName
         selectAddressDialog.openAppAfterSelection = openAppAfterSelection === true
@@ -195,350 +170,546 @@ CenteredGridView {
         selectAddressDialog.open()
     }
 
-    // 搜索状态：Manrope 800 大标题 + DM Mono 说明行 + 斜条纹读条，
-    // 都咬着同一条左基线。
-    Column {
-        anchors.centerIn: parent
-        width: Math.min(parent.width - Theme.spaceXl * 2, 560)
-        spacing: Theme.spaceMd
-        visible: pcGrid.count === 0
-
-        Text {
-            width: parent.width
-            text: StreamingPreferences.enableMdns ? qsTr("Searching") : qsTr("No Computers")
-            color: Theme.text
-            font.family: Theme.fontSans
-            font.pointSize: 26
-            font.weight: Font.ExtraBold
-            font.capitalization: Font.AllUppercase
-            font.letterSpacing: Theme.trackingTight(26)
-            // 标题和说明都咬着读条的左基线，不居中 —— 和加载页、退出页一致
-            horizontalAlignment: Text.AlignLeft
-        }
-
-        // 关掉 mDNS 时读条停在暗态：这里本来就没有在扫描，一台没通电的仪表比
-        // 一条空轨道更说明问题。
-        HardProgress {
-            width: parent.width
-            running: StreamingPreferences.enableMdns
-        }
-
-        Text {
-            width: parent.width
-            text: StreamingPreferences.enableMdns ? qsTr("Searching for compatible hosts on your local network...")
-                                                  : qsTr("Automatic PC discovery is disabled. Add your PC manually.")
-            color: Theme.textDim
-            font.family: Theme.fontMono
-            font.pointSize: Theme.fontBody
-            horizontalAlignment: Text.AlignLeft
-            wrapMode: Text.Wrap
-        }
+    ComputerFilterModel {
+        id: onlineModel
+        sourceModel: pcView.computerModel
+        remoteOnly: true
     }
 
-    model: computerModel
+    ComputerFilterModel {
+        id: lanModel
+        sourceModel: pcView.computerModel
+        remoteOnly: false
+    }
 
-    // 这一项刻意不跟着换成 Panel 硬卡片：月球头像是这一页的创意主体，
-    // 一旦套上方角卡片和硬投影，月球就从「浮在壁纸上的天体」变成「贴纸」，
-    // 而且卡片自带的 hover 高亮块会和头像抢注意力。样式和交互都按改造前保留。
-    delegate: NavigableItemDelegate {
-        width: 240; height: 240;
-        grid: pcGrid
+    // 共享主机格子委托（在线服务与局域网分组共用一套视觉和右键交互，所有操作映射回 sourceIndex）
+    Component {
+        id: computerDelegate
 
-        property alias pcContextMenu : pcContextMenuLoader.item
+        NavigableItemDelegate {
+            id: pcDelegateItem
+            width: 240
+            height: 256
+            grid: GridView.view
 
-        // 右键菜单是异步 Loader 造的，刚进视野的条目上 item 还是 null。四个调用点
-        // 以前都直接用，读 null 的成员会抛 TypeError，这一次点击就被静默吃掉 ——
-        // 表现正是「点了没反应，再点一次才出来」。这里记下意图，等造好再开。
-        // 0 = 没有待处理，1 = open()，2 = popup()（跟着鼠标位置）
-        property int pendingMenuRequest: 0
+            property alias pcContextMenu: pcContextMenuLoader.item
+            property int pendingMenuRequest: 0
 
-        function openContextMenu(atCursor) {
-            if (!pcContextMenuLoader.item) {
-                pendingMenuRequest = atCursor ? 2 : 1
-                return
-            }
-
-            pendingMenuRequest = 0
-            if (atCursor && pcContextMenuLoader.item.popup) {
-                pcContextMenuLoader.item.popup()
-            }
-            else {
-                // Qt 5.9 没有 popup()；键盘触发时也走这条，菜单落在条目上而不是光标处
-                pcContextMenuLoader.item.open()
-            }
-        }
-
-        Rectangle {
-            id: pcIcon
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: parent.top
-            anchors.topMargin: 10
-            width: 160
-            height: 160
-            radius: width / 2
-            color: {
-                // 根据名称生成固定颜色，确保同一台PC总是相同颜色
-                var hash = 0;
-                for (var i = 0; i < model.name.length; i++) {
-                    hash = model.name.charCodeAt(i) + ((hash << 5) - hash);
+            function openContextMenu(atCursor) {
+                if (!pcContextMenuLoader.item) {
+                    pendingMenuRequest = atCursor ? 2 : 1
+                    return
                 }
-                var color = '#';
-                for (var j = 0; j < 3; j++) {
-                    var value = (hash >> (j * 8)) & 0xFF;
-                    color += ('00' + value.toString(16)).substr(-2);
+
+                pendingMenuRequest = 0
+                if (atCursor && pcContextMenuLoader.item.popup) {
+                    pcContextMenuLoader.item.popup()
+                } else {
+                    pcContextMenuLoader.item.open()
                 }
-                return color;
             }
 
-            Image {
-                id: moonMask
-                anchors.fill: parent
-                source: "qrc:/res/moon-mask.png"
-                opacity: 0.7
-                fillMode: Image.PreserveAspectFit
-
-                // 根据PC名称生成旋转角度
-                property real rotationAngle: {
+            Rectangle {
+                id: pcIcon
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: parent.top
+                anchors.topMargin: 10
+                width: 160
+                height: 160
+                radius: width / 2
+                color: {
                     var hash = 0;
                     for (var i = 0; i < model.name.length; i++) {
                         hash = model.name.charCodeAt(i) + ((hash << 5) - hash);
                     }
-                    return (hash % 180);
+                    var hex = '#';
+                    for (var j = 0; j < 3; j++) {
+                        var value = (hash >> (j * 8)) & 0xFF;
+                        hex += ('00' + value.toString(16)).substr(-2);
+                    }
+                    return hex;
                 }
 
-                rotation: rotationAngle
-            }
+                Image {
+                    id: moonMask
+                    anchors.fill: parent
+                    source: "qrc:/res/moon-mask.png"
+                    opacity: 0.7
+                    fillMode: Image.PreserveAspectFit
 
-            Text {
-                anchors.centerIn: parent
-                text: model.name ? model.name.charAt(0).toUpperCase() : "?"
-                font.pixelSize: parent.width * 0.6
-                font.bold: true
-                color: parent.color
-            }
-        }
+                    property real rotationAngle: {
+                        var hash = 0;
+                        for (var i = 0; i < model.name.length; i++) {
+                            hash = model.name.charCodeAt(i) + ((hash << 5) - hash);
+                        }
+                        return (hash % 180);
+                    }
 
-        Image {
-            // TODO: Tooltip
-            id: stateIcon
-            anchors {
-                right: pcIcon.right
-                bottom: pcIcon.bottom
-                rightMargin: 5
-                bottomMargin: 5
-            }
-            visible: !model.statusUnknown && (!model.online || !model.paired)
-            source: !model.online ? "qrc:/res/warning_FILL1_wght300_GRAD200_opsz24.svg" : "qrc:/res/baseline-lock-24px.svg"
-            sourceSize {
-                width: !model.online ? 32 : 28
-                height: !model.online ? 32 : 28
-            }
-            opacity: 0.8
-        }
+                    rotation: rotationAngle
+                }
 
-        Rectangle {
-            id: statusUnknownSpinner
-            anchors.horizontalCenter: pcIcon.horizontalCenter
-            anchors.verticalCenter: pcIcon.verticalCenter
-            anchors.verticalCenterOffset: 0
-            width: 160
-            height: 160
-            color: "transparent"
-            visible: model.statusUnknown
+                Text {
+                    anchors.centerIn: parent
+                    text: model.name ? model.name.charAt(0).toUpperCase() : "?"
+                    font.pixelSize: parent.width * 0.6
+                    font.bold: true
+                    color: parent.color
+                }
+            }
 
             Image {
-                id: spinnerImage
-                anchors.centerIn: parent
+                id: stateIcon
+                anchors {
+                    right: pcIcon.right
+                    bottom: pcIcon.bottom
+                    rightMargin: 5
+                    bottomMargin: 5
+                }
+                visible: !model.statusUnknown && (!model.online || !model.paired)
+                source: !model.online ? "qrc:/res/warning_FILL1_wght300_GRAD200_opsz24.svg" : "qrc:/res/baseline-lock-24px.svg"
+                sourceSize {
+                    width: !model.online ? 32 : 28
+                    height: !model.online ? 32 : 28
+                }
+                opacity: 0.85
+            }
+
+            Rectangle {
+                id: statusUnknownSpinner
+                anchors.horizontalCenter: pcIcon.horizontalCenter
+                anchors.verticalCenter: pcIcon.verticalCenter
                 width: 160
                 height: 160
-                source: "qrc:/res/loading.svg"
+                color: "transparent"
+                visible: model.statusUnknown
 
-                RotationAnimation {
-                    target: spinnerImage
-                    property: "rotation"
-                    from: 0
-                    to: 360
-                    duration: 1500
-                    loops: Animation.Infinite
-                    running: statusUnknownSpinner.visible
-                }
-            }
-        }
+                Image {
+                    id: spinnerImage
+                    anchors.centerIn: parent
+                    width: 160
+                    height: 160
+                    source: "qrc:/res/loading.svg"
 
-        Rectangle {
-            id: transportBadge
-            visible: model.isSunlightRemote
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: pcIcon.bottom
-            anchors.topMargin: 4
-            color: model.transportMode === "relay" ? Theme.surface2 : Theme.accentSoft
-            border.width: 1
-            border.color: model.transportMode === "relay" ? Theme.lineStrong : Theme.accent
-            height: 18
-            width: badgeText.implicitWidth + 12
-
-            Text {
-                id: badgeText
-                anchors.centerIn: parent
-                text: {
-                    if (!model.transportMode) return "ID " + model.sunlightPeerId
-                    var m = model.transportMode.toUpperCase().replace("_", " ")
-                    return model.tunnelRtt > 0 ? (m + " · " + model.tunnelRtt + "ms") : m
-                }
-                color: model.transportMode === "relay" ? Theme.textDim : Theme.accent
-                font.family: Theme.fontMono
-                font.pointSize: 8
-                font.bold: true
-            }
-        }
-
-        Label {
-            id: pcNameText
-            text: model.name
-
-            width: parent.width
-            anchors.top: pcIcon.bottom
-            anchors.topMargin: model.isSunlightRemote ? 26 : 20
-            anchors.bottom: parent.bottom
-            font.pointSize: 16
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-            elide: Text.ElideRight
-        }
-
-        Loader {
-            id: pcContextMenuLoader
-            asynchronous: true
-            onLoaded: {
-                // 造好之前有人点过，把那次点击补上。但要确认这一页还在最前面 ——
-                // 点完立刻返回或进入某台主机的话，菜单会弹在新页面上。
-                if (pcContextMenuLoader.parent.pendingMenuRequest !== 0) {
-                    if (pcGrid.StackView.status === StackView.Active) {
-                        pcContextMenuLoader.parent.openContextMenu(
-                            pcContextMenuLoader.parent.pendingMenuRequest === 2)
-                    }
-                    else {
-                        pcContextMenuLoader.parent.pendingMenuRequest = 0
+                    RotationAnimation {
+                        target: spinnerImage
+                        property: "rotation"
+                        from: 0
+                        to: 360
+                        duration: 1500
+                        loops: Animation.Infinite
+                        running: statusUnknownSpinner.visible
                     }
                 }
             }
-            sourceComponent: NavigableMenu {
-                id: pcContextMenu
-                initiator: pcContextMenuLoader.parent
-                MenuItem {
-                    text: qsTr("PC Status: %1").arg(model.online ? qsTr("Online") : qsTr("Offline"))
+
+            Rectangle {
+                id: transportBadge
+                visible: model.isSunlightRemote
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: pcIcon.bottom
+                anchors.topMargin: 4
+                color: model.transportMode === "relay" ? Theme.surface2 : Theme.accentSoft
+                border.width: 1
+                border.color: model.transportMode === "relay" ? Theme.lineStrong : Theme.accent
+                height: 18
+                width: badgeText.implicitWidth + 12
+
+                Text {
+                    id: badgeText
+                    anchors.centerIn: parent
+                    text: {
+                        if (!model.transportMode) return "ID " + model.sunlightPeerId
+                        var m = model.transportMode.toUpperCase().replace("_", " ")
+                        return model.tunnelRtt > 0 ? (m + " · " + model.tunnelRtt + "ms") : m
+                    }
+                    color: model.transportMode === "relay" ? Theme.textDim : Theme.accent
+                    font.family: Theme.fontMono
+                    font.pointSize: 8
                     font.bold: true
-                    enabled: false
                 }
-                NavigableMenuItem {
-                    text: qsTr("View All Apps")
-                    onTriggered: {
-                        openAppView(index, model.name, true)
-                    }
-                    visible: model.online && model.paired
-                }
-                NavigableMenuItem {
-                    text: qsTr("Select Connection IP")
-                    onTriggered: showAddressSelectionForComputer(index, model.name, false)
-                    visible: model.online && model.paired && computerModel.hasMultipleConnectionAddresses(index)
-                }
-                NavigableMenuItem {
-                    text: qsTr("Wake PC")
-                    onTriggered: computerModel.wakeComputer(index)
-                    visible: !model.online && model.wakeable
-                }
-                NavigableMenuItem {
-                    text: qsTr("Test Network")
-                    onTriggered: {
-                        computerModel.testConnectionForComputer(index)
-                        testConnectionDialog.open()
-                    }
-                }
+            }
 
-                NavigableMenuItem {
-                    text: qsTr("Rename PC")
-                    onTriggered: {
-                        renamePcDialog.pcIndex = index
-                        renamePcDialog.originalName = model.name
-                        renamePcDialog.open()
+            Label {
+                id: pcNameText
+                text: model.name
+                width: parent.width
+                anchors.top: pcIcon.bottom
+                anchors.topMargin: model.isSunlightRemote ? 26 : 20
+                anchors.bottom: parent.bottom
+                font.pointSize: 15
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                elide: Text.ElideRight
+            }
+
+            Loader {
+                id: pcContextMenuLoader
+                asynchronous: true
+                onLoaded: {
+                    if (pcContextMenuLoader.parent.pendingMenuRequest !== 0) {
+                        if (pcView.StackView.status === StackView.Active) {
+                            pcContextMenuLoader.parent.openContextMenu(
+                                pcContextMenuLoader.parent.pendingMenuRequest === 2)
+                        } else {
+                            pcContextMenuLoader.parent.pendingMenuRequest = 0
+                        }
                     }
                 }
-                NavigableMenuItem {
-                    text: qsTr("Delete PC")
-                    onTriggered: {
-                        deletePcDialog.pcIndex = index
-                        deletePcDialog.pcName = model.name
-                        deletePcDialog.open()
+                sourceComponent: NavigableMenu {
+                    id: pcContextMenu
+                    initiator: pcContextMenuLoader.parent
+                    MenuItem {
+                        text: qsTr("PC Status: %1").arg(model.online ? qsTr("Online") : qsTr("Offline"))
+                        font.bold: true
+                        enabled: false
                     }
-                }
-                NavigableMenuItem {
-                    text: qsTr("View Details")
-                    onTriggered: {
-                        showPcDetailsDialog.pcDetails = model.details
-                        showPcDetailsDialog.open()
+                    NavigableMenuItem {
+                        text: qsTr("View All Apps")
+                        onTriggered: pcView.openAppView(model.sourceIndex, model.name, true)
+                        visible: model.online && model.paired
+                    }
+                    NavigableMenuItem {
+                        text: qsTr("Select Connection IP")
+                        onTriggered: pcView.showAddressSelectionForComputer(model.sourceIndex, model.name, false)
+                        visible: model.online && model.paired && pcView.computerModel.hasMultipleConnectionAddresses(model.sourceIndex)
+                    }
+                    NavigableMenuItem {
+                        text: qsTr("Wake PC")
+                        onTriggered: pcView.computerModel.wakeComputer(model.sourceIndex)
+                        visible: !model.online && model.wakeable
+                    }
+                    NavigableMenuItem {
+                        text: qsTr("Test Network")
+                        onTriggered: {
+                            pcView.computerModel.testConnectionForComputer(model.sourceIndex)
+                            testConnectionDialog.open()
+                        }
+                    }
+                    NavigableMenuItem {
+                        text: qsTr("Rename PC")
+                        onTriggered: {
+                            renamePcDialog.pcIndex = model.sourceIndex
+                            renamePcDialog.originalName = model.name
+                            renamePcDialog.open()
+                        }
+                    }
+                    NavigableMenuItem {
+                        text: qsTr("Delete PC")
+                        onTriggered: {
+                            deletePcDialog.pcIndex = model.sourceIndex
+                            deletePcDialog.pcName = model.name
+                            deletePcDialog.open()
+                        }
+                    }
+                    NavigableMenuItem {
+                        text: qsTr("View Details")
+                        onTriggered: {
+                            showPcDetailsDialog.pcDetails = model.details
+                            showPcDetailsDialog.open()
+                        }
                     }
                 }
             }
-        }
 
-        onClicked: {
-            if (model.online) {
-                if (!model.serverSupported) {
-                    errorDialog.text = Brand.text(qsTr("The version of GeForce Experience on %1 is not supported by this build of Moonlight. You must update Moonlight to stream from %1.")).arg(model.name)
-                    errorDialog.helpText = ""
-                    errorDialog.open()
-                }
-                else if (model.paired) {
-                    // Go directly to app view; IP can be changed from there
-                    openAppView(index, model.name, false)
-                }
-                else {
-                    var pin = computerModel.generatePinString()
-
-                    // Kick off pairing in the background
-                    computerModel.pairComputer(index, pin)
-
-                    // Display the pairing dialog
-                    pairDialog.pin = pin
-                    pairDialog.open()
-                }
-            } else if (!model.online) {
-                // Using open() here because it may be activated by keyboard
-                openContextMenu(false)
-            }
-        }
-
-        onPressAndHold: {
-            // popup() ensures the menu appears under the mouse cursor
-            openContextMenu(true)
-        }
-
-        MouseArea {
-            anchors.fill: parent
-            acceptedButtons: Qt.RightButton;
             onClicked: {
-                parent.pressAndHold()
+                var srcIdx = model.sourceIndex
+                if (model.online) {
+                    if (!model.serverSupported) {
+                        errorDialog.text = Brand.text(qsTr("The version of GeForce Experience on %1 is not supported by this build of Moonlight. You must update Moonlight to stream from %1.")).arg(model.name)
+                        errorDialog.helpText = ""
+                        errorDialog.open()
+                    } else if (model.paired) {
+                        pcView.openAppView(srcIdx, model.name, false)
+                    } else {
+                        var pin = pcView.computerModel.generatePinString()
+                        pcView.computerModel.pairComputer(srcIdx, pin)
+                        pairDialog.pin = pin
+                        pairDialog.open()
+                    }
+                } else {
+                    openContextMenu(false)
+                }
+            }
+
+            onPressAndHold: openContextMenu(true)
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                onClicked: parent.pressAndHold()
+            }
+
+            Keys.onMenuPressed: openContextMenu(false)
+
+            Keys.onDeletePressed: {
+                deletePcDialog.pcIndex = model.sourceIndex
+                deletePcDialog.pcName = model.name
+                deletePcDialog.open()
             }
         }
+    }
 
-        Keys.onMenuPressed: {
-            // We must use open() here so the menu is positioned on
-            // the ItemDelegate and not where the mouse cursor is
-            openContextMenu(false)
+    Flickable {
+        id: categoriesFlickable
+        anchors {
+            fill: parent
+            topMargin: 72
+            leftMargin: Theme.spaceLg
+            rightMargin: Theme.spaceLg
+            bottomMargin: Theme.spaceMd
         }
+        contentWidth: width
+        contentHeight: sectionsColumn.implicitHeight + Theme.spaceLg
+        clip: true
+        ScrollBar.vertical: ScrollBar {}
 
-        Keys.onDeletePressed: {
-            deletePcDialog.pcIndex = index
-            deletePcDialog.pcName = model.name
-            deletePcDialog.open()
+        Column {
+            id: sectionsColumn
+            width: categoriesFlickable.width
+            spacing: Theme.spaceLg
+
+            // 1. 在线服务（P2P / Relay 远程节点）
+            Column {
+                width: parent.width
+                spacing: Theme.spaceSm
+
+                RowLayout {
+                    width: parent.width
+                    spacing: Theme.spaceSm
+
+                    Column {
+                        Layout.fillWidth: true
+                        spacing: 2
+
+                        RowLayout {
+                            spacing: Theme.spaceSm
+
+                            Text {
+                                text: qsTr("Online Services (P2P / Relay)")
+                                color: Theme.text
+                                font.family: Theme.fontSans
+                                font.pointSize: Theme.fontCardTitle
+                                font.weight: Font.Bold
+                            }
+
+                            Rectangle {
+                                color: Theme.surface2
+                                border.width: 1
+                                border.color: Theme.lineStrong
+                                width: onlineCountText.implicitWidth + 14
+                                height: 22
+
+                                Text {
+                                    id: onlineCountText
+                                    anchors.centerIn: parent
+                                    text: String(onlineModel.count)
+                                    color: Theme.accent
+                                    font.family: Theme.fontMono
+                                    font.pointSize: Theme.fontCaption
+                                    font.bold: true
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: qsTr("Remote hosts added by 9-digit Peer ID via NAT hole punching or relay.")
+                            color: Theme.textDim
+                            font.family: Theme.fontSans
+                            font.pointSize: Theme.fontCaption
+                        }
+                    }
+
+                    HardButton {
+                        primary: onlineModel.count === 0
+                        text: qsTr("+ Add Peer ID")
+                        onClicked: window.openAddPcDialog(true)
+                    }
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 1
+                    color: Theme.line
+                }
+
+                GridView {
+                    id: onlineGrid
+                    visible: onlineModel.count > 0
+                    width: parent.width
+                    readonly property int cols: Math.max(1, Math.floor(width / 240))
+                    cellWidth: Math.floor(width / cols)
+                    cellHeight: 268
+                    height: Math.ceil(onlineModel.count / cols) * cellHeight
+                    interactive: false
+                    model: onlineModel
+                    delegate: computerDelegate
+                }
+
+                Rectangle {
+                    visible: onlineModel.count === 0
+                    width: parent.width
+                    implicitHeight: onlineEmptyRow.implicitHeight + Theme.spaceMd * 2
+                    color: Qt.rgba(Theme.surface.r, Theme.surface.g, Theme.surface.b, 0.72)
+                    border.width: 1
+                    border.color: Theme.line
+
+                    RowLayout {
+                        id: onlineEmptyRow
+                        anchors {
+                            fill: parent
+                            margins: Theme.spaceMd
+                        }
+                        spacing: Theme.spaceMd
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: qsTr("No online remote hosts added yet. Click \"+ Add Peer ID\" to connect across the Internet.")
+                            color: Theme.textDim
+                            font.family: Theme.fontMono
+                            font.pointSize: Theme.fontBody
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                }
+            }
+
+            // 2. 局域网 / 手动添加设备
+            Column {
+                width: parent.width
+                spacing: Theme.spaceSm
+
+                RowLayout {
+                    width: parent.width
+                    spacing: Theme.spaceSm
+
+                    Column {
+                        Layout.fillWidth: true
+                        spacing: 2
+
+                        RowLayout {
+                            spacing: Theme.spaceSm
+
+                            Text {
+                                text: qsTr("LAN & Manual PCs")
+                                color: Theme.text
+                                font.family: Theme.fontSans
+                                font.pointSize: Theme.fontCardTitle
+                                font.weight: Font.Bold
+                            }
+
+                            Rectangle {
+                                color: Theme.surface2
+                                border.width: 1
+                                border.color: Theme.lineStrong
+                                width: lanCountText.implicitWidth + 14
+                                height: 22
+
+                                Text {
+                                    id: lanCountText
+                                    anchors.centerIn: parent
+                                    text: String(lanModel.count)
+                                    color: Theme.accent
+                                    font.family: Theme.fontMono
+                                    font.pointSize: Theme.fontCaption
+                                    font.bold: true
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: StreamingPreferences.scanLanOnStartup
+                                  ? qsTr("One-time startup LAN scan is enabled. Click \"Scan LAN\" anytime to refresh local devices.")
+                                  : qsTr("Automatic background scanning is off. Click \"Scan LAN\" to search, or enable startup scan in Settings.")
+                            color: Theme.textDim
+                            font.family: Theme.fontSans
+                            font.pointSize: Theme.fontCaption
+                        }
+                    }
+
+                    HardButton {
+                        primary: !ComputerManager.lanScanActive
+                        enabled: !ComputerManager.lanScanActive
+                        text: ComputerManager.lanScanActive ? qsTr("Scanning LAN...") : qsTr("Scan LAN")
+                        onClicked: ComputerManager.triggerLanScan(6000)
+                    }
+
+                    HardButton {
+                        text: qsTr("+ Add LAN IP")
+                        onClicked: window.openAddPcDialog(false)
+                    }
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 1
+                    color: Theme.line
+                }
+
+                HardProgress {
+                    width: parent.width
+                    visible: ComputerManager.lanScanActive
+                    running: ComputerManager.lanScanActive
+                }
+
+                GridView {
+                    id: lanGrid
+                    visible: lanModel.count > 0
+                    width: parent.width
+                    readonly property int cols: Math.max(1, Math.floor(width / 240))
+                    cellWidth: Math.floor(width / cols)
+                    cellHeight: 268
+                    height: Math.ceil(lanModel.count / cols) * cellHeight
+                    interactive: false
+                    model: lanModel
+                    delegate: computerDelegate
+                }
+
+                Rectangle {
+                    visible: lanModel.count === 0
+                    width: parent.width
+                    implicitHeight: lanEmptyCol.implicitHeight + Theme.spaceMd * 2
+                    color: Qt.rgba(Theme.surface.r, Theme.surface.g, Theme.surface.b, 0.72)
+                    border.width: 1
+                    border.color: Theme.line
+
+                    Column {
+                        id: lanEmptyCol
+                        anchors {
+                            left: parent.left
+                            right: parent.right
+                            verticalCenter: parent.verticalCenter
+                            margins: Theme.spaceMd
+                        }
+                        spacing: Theme.spaceXs
+
+                        Text {
+                            width: parent.width
+                            text: ComputerManager.lanScanActive
+                                  ? qsTr("Searching for compatible hosts on your local network...")
+                                  : qsTr("No LAN or manual hosts added yet.")
+                            color: Theme.text
+                            font.family: Theme.fontSans
+                            font.pointSize: Theme.fontRowTitle
+                            font.weight: Font.Bold
+                            wrapMode: Text.Wrap
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: qsTr("Click \"Scan LAN\" above to discover nearby PCs once, click \"+ Add LAN IP\" to enter an IP/hostname, or enable startup LAN discovery under Settings -> Compatibility -> Network.")
+                            color: Theme.textDim
+                            font.family: Theme.fontMono
+                            font.pointSize: Theme.fontCaption
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                }
+            }
         }
     }
 
     ErrorMessageDialog {
         id: errorDialog
-
-        // Using Setup-Guide here instead of Troubleshooting because it's likely that users
-        // will arrive here by forgetting to enable GameStream or not forwarding ports.
         helpUrl: "https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide"
     }
 
@@ -546,26 +717,21 @@ CenteredGridView {
         id: pairDialog
         closePolicy: Popup.CloseOnEscape
 
-        // don't allow edits to the rest of the window while open
-        property string pin : "0000"
-        text:qsTr("Please enter %1 on your host PC. This dialog will close when pairing is completed.").arg(pin)+"\n\n"+
-             qsTr("If your host PC is running Sunshine, navigate to the Sunshine web UI to enter the PIN.")
+        property string pin: "0000"
+        text: qsTr("Please enter %1 on your host PC. This dialog will close when pairing is completed.").arg(pin) + "\n\n" +
+              qsTr("Open Sunlight -> \"This PC Host\" on the target computer (or click its system tray pairing alert) and enter this 4-digit PIN.")
         standardButtons: DialogButtonBox.Cancel
-        onRejected: {
-            // FIXME: We should interrupt pairing here
-        }
     }
 
     NavigableMessageDialog {
         id: deletePcDialog
-        // don't allow edits to the rest of the window while open
-        property int pcIndex : -1
-        property string pcName : ""
+        property int pcIndex: -1
+        property string pcName: ""
         text: qsTr("Are you sure you want to remove '%1'?").arg(pcName)
         standardButtons: DialogButtonBox.Ok | DialogButtonBox.Cancel
 
         onAccepted: {
-            computerModel.deleteComputer(pcIndex)
+            pcView.computerModel.deleteComputer(pcIndex)
         }
     }
 
@@ -579,23 +745,19 @@ CenteredGridView {
             showSpinner = true
         }
 
-        function connectionTestComplete(result, blockedPorts)
-        {
+        function connectionTestComplete(result, blockedPorts) {
             if (result === -1) {
                 text = Brand.text(qsTr("The network test could not be performed because none of Moonlight's connection testing servers were reachable from this PC. Check your Internet connection or try again later."))
                 imageSrc = "qrc:/res/baseline-warning-24px.svg"
-            }
-            else if (result === 0) {
+            } else if (result === 0) {
                 text = Brand.text(qsTr("This network does not appear to be blocking Moonlight. If you still have trouble connecting, check your PC's firewall settings.") + "\n\n" + qsTr("If you are trying to stream over the Internet, install the Moonlight Internet Hosting Tool on your gaming PC and run the included Internet Streaming Tester to check your gaming PC's Internet connection."))
                 imageSrc = "qrc:/res/baseline-check_circle_outline-24px.svg"
-            }
-            else {
+            } else {
                 text = Brand.text(qsTr("Your PC's current network connection seems to be blocking Moonlight. Streaming over the Internet may not work while connected to this network.")) + "\n\n" + qsTr("The following network ports were blocked:") + "\n"
                 text += blockedPorts
                 imageSrc = "qrc:/res/baseline-error_outline-24px.svg"
             }
 
-            // Stop showing the spinner and show the image instead
             showSpinner = false
         }
     }
@@ -604,12 +766,11 @@ CenteredGridView {
         id: renamePcDialog
         property string label: qsTr("Enter the new name for this PC:")
         property string originalName
-        property int pcIndex : -1;
+        property int pcIndex: -1
 
-        standardButtons: DialogButtonBox.Ok | DialogButtonBox.Cancel
+        standardButtons: Dialog.Ok | Dialog.Cancel
 
         onOpened: {
-            // Force keyboard focus on the textbox so keyboard navigation works
             editText.forceActiveFocus()
             oskHint.visible = SdlGamepadKeyNavigation.gamepadUiNavigationEnabled() &&
                               SdlGamepadKeyNavigation.getConnectedGamepads() > 0
@@ -621,7 +782,7 @@ CenteredGridView {
 
         onAccepted: {
             if (editText.text) {
-                computerModel.renameComputer(pcIndex, editText.text)
+                pcView.computerModel.renameComputer(pcIndex, editText.text)
             }
         }
 
@@ -641,13 +802,8 @@ CenteredGridView {
                 Layout.fillWidth: true
                 focus: true
 
-                Keys.onReturnPressed: {
-                    renamePcDialog.accept()
-                }
-
-                Keys.onEnterPressed: {
-                    renamePcDialog.accept()
-                }
+                Keys.onReturnPressed: renamePcDialog.accept()
+                Keys.onEnterPressed: renamePcDialog.accept()
             }
 
             Text {
@@ -662,9 +818,6 @@ CenteredGridView {
         }
     }
 
-    // 屏幕键盘由 main.qml 的 gamepadOsk 单例提供,HardTextField 自动接入
-
-    // 和 AppView 的地址选择框是同一个组件，只有提示语和落地方式不同
     SelectAddressDialog {
         id: selectAddressDialog
         property int pcIndex: -1
@@ -673,8 +826,8 @@ CenteredGridView {
 
         onAddressSelected: function(address) {
             var ok = address.isAuto
-                    ? computerModel.resetToAutomaticAddressForComputer(pcIndex)
-                    : computerModel.setActiveAddressForComputer(pcIndex, address.address, address.port)
+                    ? pcView.computerModel.resetToAutomaticAddressForComputer(pcIndex)
+                    : pcView.computerModel.setActiveAddressForComputer(pcIndex, address.address, address.port)
             if (!ok) {
                 errorDialog.text = qsTr("Unable to switch the connection IP for %1.").arg(pcName)
                 errorDialog.helpText = ""
@@ -683,7 +836,7 @@ CenteredGridView {
             }
 
             if (openAppAfterSelection) {
-                openAppView(pcIndex, pcName, false)
+                pcView.openAppView(pcIndex, pcName, false)
             }
         }
 
@@ -697,13 +850,11 @@ CenteredGridView {
 
     NavigableMessageDialog {
         id: showPcDetailsDialog
-        property string pcDetails : "";
+        property string pcDetails: ""
         text: showPcDetailsDialog.pcDetails
         imageSrc: "qrc:/res/baseline-help_outline-24px.svg"
         standardButtons: DialogButtonBox.Ok
     }
-
-    ScrollBar.vertical: ScrollBar {}
 
     Image {
         id: backgroundImage
@@ -735,8 +886,7 @@ CenteredGridView {
                     errorDialog.text = qsTr("The local background could not be loaded. Photography has been restored.")
                     errorDialog.open()
                     restorePhotographyFromInvalidLocalImage()
-                }
-                else if (usesNetworkSource()) {
+                } else if (usesNetworkSource()) {
                     getBackgroundImage()
                 }
             }
@@ -808,7 +958,6 @@ CenteredGridView {
 
         function restorePhotographyFromInvalidLocalImage() {
             clearBackground()
-            // Clearing the local path also restores BGS_PHOTOGRAPHY in StreamingPreferences.
             StreamingPreferences.backgroundImageLocalPath = ""
             StreamingPreferences.save()
         }
@@ -818,12 +967,8 @@ CenteredGridView {
             imageUtils.cancelBackgroundFetch()
             fetchPending = false
 
-            if (!StreamingPreferences.backgroundSetupCompleted) {
-                clearBackground()
-                return
-            }
-
-            if (StreamingPreferences.backgroundSource === StreamingPreferences.BGS_NONE) {
+            if (!StreamingPreferences.backgroundSetupCompleted ||
+                StreamingPreferences.backgroundSource === StreamingPreferences.BGS_NONE) {
                 clearBackground()
                 return
             }
@@ -916,11 +1061,9 @@ CenteredGridView {
 
         Timer {
             id: loadNewImageTimer
-            interval: 1000 // 延迟1秒加载新图片
+            interval: 1000
             repeat: false
-            onTriggered: {
-                backgroundImage.getBackgroundImage();
-            }
+            onTriggered: backgroundImage.getBackgroundImage()
         }
     }
 
@@ -941,11 +1084,10 @@ CenteredGridView {
                 return
             }
 
-            pcGrid.applyLocalBackgroundImage(drop.urls[0].toString())
+            pcView.applyLocalBackgroundImage(drop.urls[0].toString())
         }
     }
 
-    // 拖放时的边框效果
     Rectangle {
         id: dragBorder
         anchors.fill: parent
@@ -956,7 +1098,6 @@ CenteredGridView {
         z: 1
     }
 
-    // 拖放提示文字
     Column {
         anchors.centerIn: parent
         spacing: Theme.spaceSm
@@ -980,66 +1121,55 @@ CenteredGridView {
         }
     }
 
-    // 添加右键菜单功能
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.RightButton
         propagateComposedEvents: true
-        z: -1  // 确保这个MouseArea位于PC条目之下
+        z: -1
 
         onClicked: function(mouse) {
             if (mouse.button === Qt.RightButton) {
                 if (backgroundImage.currentImageUrl) {
-                    console.log("右键菜单被触发")
                     backgroundContextMenu.popup()
                 }
             }
         }
     }
 
-    // 添加上下文菜单
     NavigableMenu {
         id: backgroundContextMenu
-        property real lastRefreshTime: 0  // Date.now() is a 13-digit millisecond timestamp
+        property real lastRefreshTime: 0
 
         NavigableMenuItem {
             parentMenu: backgroundContextMenu
             text: qsTr("Save wallpaper")
-            onTriggered: {
-                console.log("触发下载背景图片")
-                saveFileDialog.openForBackground()
-            }
+            onTriggered: saveFileDialog.openForBackground()
         }
 
         NavigableMenuItem {
             parentMenu: backgroundContextMenu
             text: qsTr("Refresh wallpaper")
             onTriggered: {
-                var currentTime = Date.now();
+                var currentTime = Date.now()
                 if (currentTime - backgroundContextMenu.lastRefreshTime < 10000) {
                     saveNotification.text = qsTr("Please wait at least 10 seconds between refreshes.")
                     saveNotification.open()
-                    return;
+                    return
                 }
-                backgroundContextMenu.lastRefreshTime = currentTime;
-
+                backgroundContextMenu.lastRefreshTime = currentTime
                 loadingIndicator.visible = true
                 refreshTimer.start()
             }
         }
     }
 
-    // 添加刷新定时器，避免可能的调用冲突
     Timer {
         id: refreshTimer
-        interval: 200  // 延迟200毫秒
+        interval: 200
         repeat: false
-        onTriggered: {
-            backgroundImage.reloadFromPreferences(true)
-        }
+        onTriggered: backgroundImage.reloadFromPreferences(true)
     }
 
-    // 文件保存对话框
     FileDialog {
         id: saveFileDialog
         title: qsTr("Choose where to save")
@@ -1052,7 +1182,6 @@ CenteredGridView {
             exportSource = backgroundImage.currentImageUrl
             if (!imageUtils.prepareBackgroundExport(exportSource)) return
             var timestamp = new Date().getTime()
-            // 从URL中提取文件扩展名
             var extension = ".jpg"
             if (exportSource) {
                 var urlPath = imageUtils.backgroundExportUrl(exportSource)
@@ -1067,19 +1196,16 @@ CenteredGridView {
                 return
             }
             folder = directory
-            currentFile = directory + "/vplus-background-" + timestamp + extension
+            currentFile = directory + "/sunlight-background-" + timestamp + extension
             open()
         }
 
         onAccepted: {
             var finalPath = saveFileDialog.file
-
-            console.log("原始路径: " + finalPath)
-
             if (finalPath) {
                 var ext = finalPath.toString().split('.').pop().toLowerCase()
                 if (["jpg", "jpeg", "png", "webp", "avif", "gif", "bmp"].indexOf(ext) === -1) {
-                    finalPath = finalPath + ".jpg"  // 添加默认扩展名
+                    finalPath = finalPath + ".jpg"
                 }
                 imageUtils.saveImageToFile(exportSource, finalPath)
             } else {
@@ -1089,7 +1215,6 @@ CenteredGridView {
         onRejected: imageUtils.cancelBackgroundExport()
     }
 
-    // moonlight-dance
     AnimatedImage {
         id: loadingIndicator
         anchors {
@@ -1106,7 +1231,6 @@ CenteredGridView {
         visible: false
     }
 
-    // 壁纸遮罩强度由软件设置统一控制，默认值仍是原来的 72%。
     Rectangle {
         anchors.fill: parent
         visible: StreamingPreferences.backgroundSource !== StreamingPreferences.BGS_NONE
@@ -1131,7 +1255,6 @@ CenteredGridView {
         onSaveCompleted: function(success, message) {
             if (success) {
                 saveNotification.text = qsTr("Image saved to: %1").arg(message)
-                // 自动关闭通知
                 autoCloseTimer.start()
             } else {
                 saveNotification.text = qsTr("Save failed: %1").arg(message)
@@ -1145,14 +1268,11 @@ CenteredGridView {
         title: qsTr("Save result")
         standardButtons: DialogButtonBox.Ok
 
-        // 添加自动关闭计时器
         Timer {
             id: autoCloseTimer
-            interval: 3000 // 3秒后自动关闭
+            interval: 3000
             repeat: false
-            onTriggered: {
-                saveNotification.close()
-            }
+            onTriggered: saveNotification.close()
         }
     }
 }

@@ -24,8 +24,12 @@ public:
     // True when this process was started with --disable-ui-gamepad.
     bool disableGamepadUiNavigation() const;
 
+    // True when this process was started with --minimized.
+    bool startMinimized() const;
+
 private:
     bool m_DisableGamepadUiNavigation;
+    bool m_StartMinimized;
 };
 
 class QuitCommandLineParser

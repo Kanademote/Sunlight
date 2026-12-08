@@ -304,6 +304,7 @@ SOURCES += \
     backend/systemproperties.cpp \
     backend/sunlighthostmanager.cpp \
     backend/sunlightnetworkmanager.cpp \
+    backend/sunlighttraymanager.cpp \
     backend/usbforwardingenvironment.cpp \
     backend/usbforwardingbackend.cpp \
     backend/usbforwardinglocalserver.cpp \
@@ -391,6 +392,7 @@ HEADERS += \
     backend/dpapisecret.h \
     backend/sunlighthostmanager.h \
     backend/sunlightnetworkmanager.h \
+    backend/sunlighttraymanager.h \
     imageutils.h \
     pipwbackground.h \
     uifont.h
