@@ -102,9 +102,20 @@ pub struct MockRustDeskServer {
 
 impl MockRustDeskServer {
     pub async fn start(opts: MockServerOptions) -> Result<Self> {
-        let udp_sock = Arc::new(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?);
-        let rz_addr = udp_sock.local_addr()?;
-        let tcp_rz = TcpListener::bind(rz_addr).await?;
+        let mut matched = None;
+        for _ in 0..32 {
+            let Ok(tcp) = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await else {
+                continue;
+            };
+            let addr = tcp.local_addr()?;
+            if let Ok(udp) = UdpSocket::bind(addr).await {
+                matched = Some((Arc::new(udp), tcp, addr));
+                break;
+            }
+        }
+        let (udp_sock, tcp_rz, rz_addr) = matched.ok_or_else(|| {
+            anyhow::anyhow!("failed to bind matching UDP+TCP port for MockRustDeskServer")
+        })?;
         let nat_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let nat_addr = nat_listener.local_addr()?;
         let relay_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;

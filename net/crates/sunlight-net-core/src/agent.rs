@@ -268,6 +268,8 @@ impl AgentInner {
         let rz_addr = resolve_first(&self.rz_host_port, 21116).await?;
         let stream = connect_tcp_from_local(rz_addr, None, Duration::from_secs(5)).await?;
         let local_addr = stream.local_addr()?;
+        // Bind listening socket BEFORE sending LocalAddr so incoming LAN connect never hits ECONNREFUSED
+        let listener = bind_reusable_tcp_listener(local_addr)?;
         let relay_server = self.effective_relay(fla.relay_server);
         self.remember_relay(&relay_server).await;
 
@@ -282,21 +284,19 @@ impl AgentInner {
             ..Default::default()
         });
         send_rz_tcp(&mut framed, &out).await?;
-        let mut raw_stream = framed.into_inner();
-        let _ = tokio::io::AsyncWriteExt::shutdown(&mut raw_stream).await;
-        let mut drain = [0u8; 256];
-        let _ = tokio::time::timeout(
-            Duration::from_millis(50),
-            tokio::io::AsyncReadExt::read(&mut raw_stream, &mut drain),
-        )
-        .await;
-        drop(raw_stream);
-
-        let listener = bind_reusable_tcp_listener(local_addr)?;
         let inner = self.clone();
         let timeout_ms = self.net_cfg.connect_timeout_ms;
         tokio::spawn(async move {
             let _slot = slot;
+            let mut raw_stream = framed.into_inner();
+            let _ = tokio::io::AsyncWriteExt::shutdown(&mut raw_stream).await;
+            let mut drain = [0u8; 256];
+            let _ = tokio::time::timeout(
+                Duration::from_millis(50),
+                tokio::io::AsyncReadExt::read(&mut raw_stream, &mut drain),
+            )
+            .await;
+            drop(raw_stream);
             if let Ok(Ok((conn, _))) =
                 tokio::time::timeout(Duration::from_millis(timeout_ms), listener.accept()).await
             {
