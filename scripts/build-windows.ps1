@@ -56,8 +56,6 @@ Copy-Item (Join-Path $BuildDir "clipboard-helper\release\moonlight-clipboard-hel
 Copy-Item (Join-Path $Root "client\app\SDL_GameControllerDB\gamecontrollerdb.txt") $Dist -Force
 Copy-Item (Join-Path $Root "client\libs\windows\lib\x64\*.dll") $Dist -Force
 Copy-Item (Join-Path $Root "net\target\release\sunlight_net_ffi.dll") $Dist -Force
-Copy-Item (Join-Path $Root "net\target\release\sunlight-server.exe") $Dist -Force
-Copy-Item (Join-Path $Root "net\target\release\sunlight-net-cli.exe") $Dist -Force
 
 if ($SunshineDistDir -and (Test-Path $SunshineDistDir)) {
     $HostDist = Join-Path $Dist "host"

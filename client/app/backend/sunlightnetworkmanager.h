@@ -61,11 +61,8 @@ class SunlightNetworkManager : public QObject
     Q_PROPERTY(QString rendezvousServer READ rendezvousServer WRITE setRendezvousServer NOTIFY configChanged)
     Q_PROPERTY(QString relayServer READ relayServer WRITE setRelayServer NOTIFY configChanged)
     Q_PROPERTY(QString serverPublicKey READ serverPublicKey WRITE setServerPublicKey NOTIFY configChanged)
-    Q_PROPERTY(QString accessToken READ accessToken WRITE setAccessToken NOTIFY configChanged)
-    Q_PROPERTY(bool enableUdpP2p READ enableUdpP2p WRITE setEnableUdpP2p NOTIFY configChanged)
     Q_PROPERTY(bool enableTcpP2p READ enableTcpP2p WRITE setEnableTcpP2p NOTIFY configChanged)
     Q_PROPERTY(bool forceRelay READ forceRelay WRITE setForceRelay NOTIFY configChanged)
-    Q_PROPERTY(int relayFallbackDelayMs READ relayFallbackDelayMs WRITE setRelayFallbackDelayMs NOTIFY configChanged)
     Q_PROPERTY(bool hostPublishEnabled READ hostPublishEnabled WRITE setHostPublishEnabled NOTIFY configChanged)
 
 public:
@@ -93,20 +90,11 @@ public:
     QString serverPublicKey() const { return m_ServerPublicKey; }
     void setServerPublicKey(const QString& key);
 
-    QString accessToken() const { return m_AccessToken; }
-    void setAccessToken(const QString& token);
-
-    bool enableUdpP2p() const { return m_EnableUdpP2p; }
-    void setEnableUdpP2p(bool enabled);
-
     bool enableTcpP2p() const { return m_EnableTcpP2p; }
     void setEnableTcpP2p(bool enabled);
 
     bool forceRelay() const { return m_ForceRelay; }
     void setForceRelay(bool enabled);
-
-    int relayFallbackDelayMs() const { return m_RelayFallbackDelayMs; }
-    void setRelayFallbackDelayMs(int delayMs);
 
     bool hostPublishEnabled() const { return m_HostPublishEnabled; }
     void setHostPublishEnabled(bool enabled);
@@ -115,6 +103,8 @@ public:
     Q_INVOKABLE void probeNatAsync();
     Q_INVOKABLE void startHostPublishing();
     Q_INVOKABLE void stopHostPublishing();
+    Q_INVOKABLE QVariantMap copyRustDeskServerConfigToClipboard();
+    Q_INVOKABLE QVariantMap importRustDeskServerConfigFromClipboard();
 
     // Thread-safe synchronous API for ComputerManager / PcMonitorThread workers
     bool connectPeerBlocking(const QString& peerId, SunlightTunnelEndpoint* outEndpoint, QString* outError = nullptr);
@@ -144,11 +134,8 @@ private:
     QString m_RendezvousServer = QStringLiteral("127.0.0.1:21116");
     QString m_RelayServer;
     QString m_ServerPublicKey;
-    QString m_AccessToken;
-    bool m_EnableUdpP2p = true;
     bool m_EnableTcpP2p = true;
     bool m_ForceRelay = false;
-    int m_RelayFallbackDelayMs = 2500;
     bool m_HostPublishEnabled = false;
 
     QString m_PeerIdRaw;

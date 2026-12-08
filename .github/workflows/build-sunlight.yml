@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   rust-net:
-    name: Rust Net & Server (${{ matrix.os }})
+    name: Rust Net Library (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -52,8 +52,6 @@ jobs:
           Copy-Item net/target/release/sunlight_net_ffi.dll dist/net-win-x64/
           Copy-Item net/target/release/sunlight_net_ffi.dll.lib dist/net-win-x64/
           Copy-Item net/crates/sunlight-net-ffi/include/sunlight_net.h dist/net-win-x64/
-          Copy-Item net/target/release/sunlight-server.exe dist/net-win-x64/
-          Copy-Item net/target/release/sunlight-net-cli.exe dist/net-win-x64/
 
       - name: Upload Windows Rust artifacts
         if: matrix.os == 'windows-2022'
@@ -350,11 +348,9 @@ jobs:
           Copy-Item client/build-win-x64-release/sunlight-host-svc/release/sunlight-host-svc.exe "$dist/host/"
           Copy-Item client/app/SDL_GameControllerDB/gamecontrollerdb.txt $dist/
           Copy-Item client/libs/windows/lib/x64/*.dll $dist/
-          Copy-Item scripts/install-host-service.ps1, scripts/uninstall-host-service.ps1, scripts/start-sunlight-server.ps1 "$dist/scripts/"
+          Copy-Item scripts/install-host-service.ps1, scripts/uninstall-host-service.ps1 "$dist/scripts/"
 
           Copy-Item ci-artifacts/sunlight-net-win-x64/sunlight_net_ffi.dll $dist/
-          Copy-Item ci-artifacts/sunlight-net-win-x64/sunlight-server.exe $dist/
-          Copy-Item ci-artifacts/sunlight-net-win-x64/sunlight-net-cli.exe $dist/
           Copy-Item -Recurse -Force ci-artifacts/sunshine-host-win-x64/* "$dist/host/"
 
           $windeployqt = Join-Path $env:QT_ROOT_DIR "bin/windeployqt.exe"
@@ -382,12 +378,6 @@ jobs:
           $out | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "Sunlight.exe --help failed ($LASTEXITCODE)" }
           if ($out -notmatch '--minimized') { throw "Sunlight.exe --help missing --minimized option" }
-
-          & "$dist/sunlight-server.exe" --help
-          if ($LASTEXITCODE -ne 0) { throw "sunlight-server.exe --help failed ($LASTEXITCODE)" }
-
-          & "$dist/sunlight-net-cli.exe" --help
-          if ($LASTEXITCODE -ne 0) { throw "sunlight-net-cli.exe --help failed ($LASTEXITCODE)" }
 
           & "$dist/host/sunshine.exe" --help
           if ($LASTEXITCODE -ne 0) { throw "host/sunshine.exe --help failed ($LASTEXITCODE)" }

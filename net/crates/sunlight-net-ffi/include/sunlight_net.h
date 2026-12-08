@@ -11,20 +11,16 @@ extern "C" {
 typedef struct SunlightNetContext SunlightNetContext;
 
 /**
- * Create a new Sunlight network runtime context.
+ * Create a new Sunlight network runtime context speaking native open-source RustDesk hbbs/hbbr.
  * `config_json` may be NULL or a JSON object matching:
  * {
  *   "identity_path": "/path/to/identity.json",
  *   "rendezvous_server": "host:21116",
- *   "nat_test_port": 21115,
+ *   "nat_test_port": 0,
  *   "relay_server": "host:21117",
  *   "server_public_key": "...",
- *   "access_token": "...",
- *   "enable_udp_p2p": true,
  *   "enable_tcp_p2p": true,
- *   "enable_ipv6_p2p": false,
  *   "force_relay": false,
- *   "relay_fallback_delay_ms": 2500,
  *   "connect_timeout_ms": 12000
  * }
  */
@@ -44,6 +40,20 @@ void sunlight_net_destroy(SunlightNetContext* ctx);
 int sunlight_net_get_identity(SunlightNetContext* ctx, char* out_json, size_t out_cap);
 
 /**
+ * Encode `{"host":...,"relay":...,"api":"","key":...}` JSON into a RustDesk-compatible
+ * reversed URL-safe Base64 share string for one-click clipboard export.
+ * Returns 0 on success, -1 on error.
+ */
+int sunlight_net_encode_server_config(const char* config_json, char* out_str, size_t out_cap);
+
+/**
+ * Decode an official RustDesk clipboard server configuration string (or plain JSON)
+ * into normalized JSON `{"host":...,"relay":...,"api":...,"key":...}`.
+ * Returns 0 on success, -1 on error.
+ */
+int sunlight_net_decode_server_config(const char* encoded_str, char* out_json, size_t out_cap);
+
+/**
  * Probe NAT type against the configured rendezvous server.
  * Writes `{ "nat_type": "asymmetric" | "symmetric" | "unknown" }`.
  * Returns 0 on success, -1 on error.
@@ -51,7 +61,7 @@ int sunlight_net_get_identity(SunlightNetContext* ctx, char* out_json, size_t ou
 int sunlight_net_probe_nat(SunlightNetContext* ctx, char* out_json, size_t out_cap);
 
 /**
- * Start publishing the local Sunshine host via rendezvous / P2P / relay.
+ * Start publishing the local Sunshine host via rendezvous / P2P TCP / hbbr relay.
  * `host_cfg_json` may be NULL or `{ "target_host": "127.0.0.1", "target_base_port": 47989 }`.
  * Returns 0 on success, -1 on error.
  */
@@ -72,7 +82,7 @@ int sunlight_net_host_status(SunlightNetContext* ctx, char* out_json, size_t out
 /**
  * Dial a remote Sunlight Peer ID and spawn a local loopback bridge.
  * `dial_cfg_json`:
- * { "peer_id": "123456789", "force_relay": null, "ephemeral": true, "token": "" }
+ * { "peer_id": "123456789", "force_relay": null, "ephemeral": true }
  * Writes `TunnelEndpoints` JSON into `out_tunnel_json`.
  * Returns 0 on success, -1 on error.
  */

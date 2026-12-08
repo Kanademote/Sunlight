@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 
 pub fn ensure_port(host: &str, default_port: u16) -> String {
-    let trimmed = host.trim();
+    let trimmed = host.trim().trim_end_matches('/');
     if trimmed.is_empty() {
         return format!("127.0.0.1:{default_port}");
     }
@@ -22,6 +22,15 @@ pub fn ensure_port(host: &str, default_port: u16) -> String {
         format!("[{trimmed}]:{default_port}")
     } else {
         format!("{trimmed}:{default_port}")
+    }
+}
+
+pub fn parse_port(host_port: &str, default_port: u16) -> u16 {
+    let normalized = ensure_port(host_port, default_port);
+    if let Some(idx) = normalized.rfind(':') {
+        normalized[idx + 1..].parse::<u16>().unwrap_or(default_port)
+    } else {
+        default_port
     }
 }
 
