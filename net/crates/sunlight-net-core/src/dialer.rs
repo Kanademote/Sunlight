@@ -4,7 +4,7 @@ use crate::nat::{open_rendezvous_tcp, recv_rz_tcp, send_rz_tcp, test_nat_type};
 use crate::punch::punch_tcp_until_connected;
 use crate::socket::{connect_tcp_from_local, ensure_port, parse_port, replace_port, resolve_first};
 use crate::transport::{start_stream_client, PeerSessionRunner};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{bail, Result};
 use bytes::Bytes;
 use futures::SinkExt;
 use protobuf::Message;

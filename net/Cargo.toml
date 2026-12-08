@@ -19,7 +19,6 @@ bytes = "1.10"
 crypto_box = { version = "0.9", features = ["salsa20"] }
 ed25519-dalek = { version = "2.1", features = ["rand_core"] }
 futures = "0.3"
-log = "0.4"
 protobuf = { version = "3.7", features = ["with-bytes"] }
 protobuf-codegen = "3.7"
 rand = "0.8"
@@ -30,5 +29,4 @@ tokio = { version = "1.44", features = ["full"] }
 tokio-util = { version = "0.7", features = ["codec"] }
 tracing = "0.1"
 uuid = { version = "1.16", features = ["v4"] }
-x25519-dalek = { version = "2.0", features = ["static_secrets"] }
 xsalsa20poly1305 = "0.9"
