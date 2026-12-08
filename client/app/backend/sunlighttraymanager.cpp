@@ -282,7 +282,7 @@ void SunlightTrayManager::showMainWindow()
         m_MainWindow->show();
     }
     if (m_MainWindow->windowState() & Qt::WindowMinimized) {
-        m_MainWindow->setWindowStates(m_MainWindow->windowState() & ~Qt::WindowMinimized);
+        m_MainWindow->setWindowStates(m_MainWindow->windowStates() & ~Qt::WindowStates(Qt::WindowMinimized));
     }
     m_MainWindow->raise();
     m_MainWindow->requestActivate();
