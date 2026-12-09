@@ -4526,6 +4526,16 @@ bool Session::startConnectionAsync()
                     "Using custom packet size: %d bytes",
                     m_Preferences->packetSize);
     }
+    else if (hostConnectionInfo.sunlightTunnel.active &&
+             hostConnectionInfo.sunlightTunnel.transportMode != QStringLiteral("lan_direct")) {
+        // Loopback bridge endpoints map onto 127.0.0.1 which would otherwise look like LAN.
+        // Remote P2P/Relay TCP tunnels add framing and AEAD overhead, so cap payload to 1024 bytes.
+        m_StreamConfig.streamingRemotely = STREAM_CFG_REMOTE;
+        m_StreamConfig.packetSize = 1024;
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Sunlight remote tunnel (%s): using STREAM_CFG_REMOTE with 1024-byte packets",
+                    qPrintable(hostConnectionInfo.sunlightTunnel.transportMode));
+    }
     else {
         // Use 1392 byte video packets by default
         m_StreamConfig.packetSize = 1392;

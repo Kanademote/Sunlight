@@ -94,13 +94,14 @@ pub fn spawn_host_bridge(runner: PeerSessionRunner, cfg: HostBridgeConfig) -> Pe
         let aud_target = SocketAddr::new(target_ip, aud_port);
 
         // Local Sunshine UDP -> Peer tunnel
+        let mut udp_recv_tasks = Vec::with_capacity(3);
         for (sock, chan) in [
             (ctrl_sock.clone(), UdpChannel::Control),
             (vid_sock.clone(), UdpChannel::Video),
             (aud_sock.clone(), UdpChannel::Audio),
         ] {
             let h = handle_c.clone();
-            tokio::spawn(async move {
+            udp_recv_tasks.push(tokio::spawn(async move {
                 let mut buf = vec![0u8; 64 * 1024];
                 loop {
                     if h.is_closed() {
@@ -119,7 +120,7 @@ pub fn spawn_host_bridge(runner: PeerSessionRunner, cfg: HostBridgeConfig) -> Pe
                         }
                     }
                 }
-            });
+            }));
         }
 
         // Peer tunnel UDP -> Local Sunshine
@@ -161,7 +162,13 @@ pub fn spawn_host_bridge(runner: PeerSessionRunner, cfg: HostBridgeConfig) -> Pe
             }
         });
 
-        let _ = tokio::join!(udp_forward, tcp_forward);
+        tokio::select! {
+            _ = udp_forward => {}
+            _ = tcp_forward => {}
+        }
+        for t in udp_recv_tasks {
+            t.abort();
+        }
         handle_c.close().await;
     });
 
@@ -275,6 +282,9 @@ impl ClientBridge {
             tasks.push(tokio::spawn(async move {
                 let mut buf = vec![0u8; 64 * 1024];
                 loop {
+                    if h.is_closed() {
+                        break;
+                    }
                     match sock.recv_from(&mut buf).await {
                         Ok((n, src)) => {
                             {
@@ -283,7 +293,13 @@ impl ClientBridge {
                             }
                             h.try_send_udp(chan, Bytes::copy_from_slice(&buf[..n]));
                         }
-                        Err(_) => break,
+                        Err(e) => {
+                            debug!("ClientBridge UDP recv error on {chan:?}: {e}");
+                            if h.is_closed() {
+                                break;
+                            }
+                            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+                        }
                     }
                 }
             }));

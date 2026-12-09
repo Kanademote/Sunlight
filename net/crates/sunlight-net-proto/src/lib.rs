@@ -11,7 +11,8 @@ pub use addr_mangle::{try_into_v4, AddrMangle};
 pub use bytes_codec::{BytesCodec, MAX_FRAME_LENGTH};
 pub use crypto::{
     kx_version_for, random_symmetric_key, DatagramCipher, EphemeralKeyPair, IdentityKeyPair,
-    KxTranscript, StreamCipher, KX_PARAMS_DOMAIN, KX_VERSION_LATEST,
+    KxTranscript, StreamCipher, StreamDecrypter, StreamEncrypter, KX_PARAMS_DOMAIN,
+    KX_VERSION_LATEST,
 };
 
 pub fn check_relay_uuid(uuid: &str) -> bool {

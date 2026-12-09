@@ -1436,8 +1436,10 @@ int main(int argc, char *argv[])
     qmlRegisterType<WindowPlacement>("WindowPlacement", 1, 0, "WindowPlacement");
     qmlRegisterType<WindowsWindowChrome>("WindowsWindowChrome", 1, 0, "WindowsWindowChrome");
 
-    // Create the identity manager on the main thread
+    // Create the identity, network, and API managers on the main thread
     IdentityManager::get();
+    SunlightNetworkManager::instance();
+    RustDeskApiManager::instance();
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     // Qt 6.8+ ships the FluentWinUI3 style, which is what our settings UI is designed

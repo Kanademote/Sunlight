@@ -287,11 +287,8 @@ impl StreamCipher {
 
     pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>> {
         self.send_seq += 1;
-        let nonce = Self::make_nonce(self.send_seq);
         let cipher = XSalsa20Poly1305::new((&self.send_key).into());
-        cipher
-            .encrypt((&nonce).into(), plaintext)
-            .map_err(|_| anyhow!("XSalsa20Poly1305 encryption failed"))
+        encrypt_with_cipher(&cipher, self.send_seq, plaintext)
     }
 
     /// Mirrors RustDesk `Encrypt::dec`: frames of length `<= 1` (e.g. empty keepalives) pass unencrypted.
@@ -300,15 +297,76 @@ impl StreamCipher {
             return Ok(());
         }
         self.recv_seq += 1;
-        let nonce = Self::make_nonce(self.recv_seq);
         let cipher = XSalsa20Poly1305::new((&self.recv_key).into());
-        let plain = cipher
-            .decrypt((&nonce).into(), &buf[..])
-            .map_err(|_| anyhow!("XSalsa20Poly1305 decryption failed"))?;
-        buf.clear();
-        buf.put_slice(&plain);
-        Ok(())
+        decrypt_with_cipher(&cipher, self.recv_seq, buf)
     }
+
+    /// Split into independent full-duplex encrypter and decrypter halves preserving sequence counters.
+    pub fn into_split(self) -> (StreamEncrypter, StreamDecrypter) {
+        (
+            StreamEncrypter {
+                cipher: XSalsa20Poly1305::new((&self.send_key).into()),
+                seq: self.send_seq,
+            },
+            StreamDecrypter {
+                cipher: XSalsa20Poly1305::new((&self.recv_key).into()),
+                seq: self.recv_seq,
+            },
+        )
+    }
+}
+
+/// Send half of a split `StreamCipher` for concurrent full-duplex framed streams.
+pub struct StreamEncrypter {
+    cipher: XSalsa20Poly1305,
+    seq: u64,
+}
+
+impl StreamEncrypter {
+    pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>> {
+        self.seq += 1;
+        encrypt_with_cipher(&self.cipher, self.seq, plaintext)
+    }
+}
+
+/// Receive half of a split `StreamCipher` for concurrent full-duplex framed streams.
+pub struct StreamDecrypter {
+    cipher: XSalsa20Poly1305,
+    seq: u64,
+}
+
+impl StreamDecrypter {
+    /// Mirrors RustDesk `Encrypt::dec`: frames of length `<= 1` pass unencrypted.
+    pub fn decrypt(&mut self, buf: &mut BytesMut) -> Result<()> {
+        if buf.len() <= 1 {
+            return Ok(());
+        }
+        self.seq += 1;
+        decrypt_with_cipher(&self.cipher, self.seq, buf)
+    }
+}
+
+#[inline]
+fn encrypt_with_cipher(cipher: &XSalsa20Poly1305, seq: u64, plaintext: &[u8]) -> Result<Vec<u8>> {
+    let nonce = StreamCipher::make_nonce(seq);
+    cipher
+        .encrypt((&nonce).into(), plaintext)
+        .map_err(|_| anyhow!("XSalsa20Poly1305 encryption failed"))
+}
+
+#[inline]
+fn decrypt_with_cipher(
+    cipher: &XSalsa20Poly1305,
+    seq: u64,
+    buf: &mut BytesMut,
+) -> Result<()> {
+    let nonce = StreamCipher::make_nonce(seq);
+    let plain = cipher
+        .decrypt((&nonce).into(), &buf[..])
+        .map_err(|_| anyhow!("XSalsa20Poly1305 decryption failed"))?;
+    buf.clear();
+    buf.put_slice(&plain);
+    Ok(())
 }
 
 const REPLAY_WORDS: usize = 32;

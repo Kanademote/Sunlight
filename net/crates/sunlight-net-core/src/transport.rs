@@ -11,14 +11,18 @@ use sunlight_net_proto::peer_handshake::{peer_handshake_message, PeerHandshakeMe
 use sunlight_net_proto::rendezvous::IdPk;
 use sunlight_net_proto::{
     kx_version_for, random_symmetric_key, BytesCodec, EphemeralKeyPair, IdentityKeyPair,
-    KxTranscript, ServiceKind, StreamCipher, TunnelFrame, UdpChannel, KX_VERSION_LATEST,
+    KxTranscript, ServiceKind, StreamCipher, StreamEncrypter, TunnelFrame, UdpChannel,
+    KX_VERSION_LATEST,
 };
+use tokio::io::AsyncWriteExt;
+use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Mutex};
-use tokio_util::codec::Framed;
+use tokio_util::codec::{Framed, FramedRead, FramedWrite};
 
-const RELAY_VIDEO_QUEUE_CAP: usize = 64;
-const UDP_DATA_QUEUE_CAP: usize = 2048;
+const RELAY_VIDEO_QUEUE_CAP: usize = 1024;
+const MAX_VIDEO_BATCH: usize = 16;
+const UDP_DATA_QUEUE_CAP: usize = 4096;
 const TCP_CHANNEL_CAP: usize = 256;
 
 #[inline]
@@ -313,14 +317,14 @@ pub async fn start_stream_client(
 }
 
 fn spawn_stream_loop(
-    mut framed: Framed<TcpStream, BytesCodec>,
-    mut cipher: Option<StreamCipher>,
+    framed: Framed<TcpStream, BytesCodec>,
+    cipher: Option<StreamCipher>,
     mode: TransportMode,
     is_client: bool,
 ) -> PeerSessionRunner {
     let stats = SharedStats::new(mode);
     let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<OutboundCmd>(512);
-    let (video_tx, mut video_rx) = mpsc::channel::<Bytes>(1024);
+    let (video_tx, mut video_rx) = mpsc::channel::<Bytes>(RELAY_VIDEO_QUEUE_CAP);
     let (incoming_tx, incoming_rx) = mpsc::channel::<IncomingEvent>(64);
     let (udp_tx, udp_rx) = mpsc::channel::<(UdpChannel, Bytes)>(UDP_DATA_QUEUE_CAP);
 
@@ -332,154 +336,292 @@ fn spawn_stream_loop(
         stats: stats.clone(),
     };
 
+    let parts = framed.into_parts();
+    let (read_half, write_half) = parts.io.into_split();
+    let mut read_codec = BytesCodec::new();
+    read_codec.set_max_packet_length(16 * 1024 * 1024);
+    let mut framed_read = FramedRead::new(read_half, read_codec);
+    if !parts.read_buf.is_empty() {
+        framed_read.read_buffer_mut().extend_from_slice(&parts.read_buf);
+    }
+
+    let mut write_codec = BytesCodec::new();
+    write_codec.set_max_packet_length(16 * 1024 * 1024);
+    let mut framed_write = FramedWrite::new(write_half, write_codec);
+
+    let (mut encrypter, mut decrypter) = match cipher {
+        Some(c) => {
+            let (e, d) = c.into_split();
+            (Some(e), Some(d))
+        }
+        None => (None, None),
+    };
+
+    let (prio_tx, mut prio_rx) = mpsc::channel::<TunnelFrame>(512);
+    let tcp_streams: Arc<Mutex<HashMap<u32, mpsc::Sender<Bytes>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+    let (shutdown_tx, mut shutdown_rx_w) = tokio::sync::watch::channel(false);
+    let mut shutdown_rx_r = shutdown_tx.subscribe();
+
+    // Full-duplex Reader task: never blocked by outbound video TCP backpressure
+    {
+        let stats_r = stats.clone();
+        let tcp_streams_r = tcp_streams.clone();
+        let prio_tx_r = prio_tx.clone();
+        let shutdown_tx_r = shutdown_tx.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = shutdown_rx_r.changed() => {
+                        if *shutdown_rx_r.borrow() {
+                            break;
+                        }
+                    }
+                    recv = framed_read.next() => {
+                        match recv {
+                            Some(Ok(mut bytes)) => {
+                                stats_r.rx_bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+                                if bytes.is_empty() {
+                                    continue;
+                                }
+                                if let Some(dec) = decrypter.as_mut() {
+                                    if dec.decrypt(&mut bytes).is_err() {
+                                        break;
+                                    }
+                                }
+                                if let Ok(frame) = TunnelFrame::decode(bytes.freeze()) {
+                                    match frame {
+                                        TunnelFrame::UdpDatagram { channel, payload } => {
+                                            match channel {
+                                                UdpChannel::Video => {
+                                                    stats_r.udp_video_packets.fetch_add(1, Ordering::Relaxed);
+                                                    if udp_tx.try_send((channel, payload)).is_err() {
+                                                        stats_r.dropped_video_packets.fetch_add(1, Ordering::Relaxed);
+                                                    }
+                                                }
+                                                UdpChannel::Audio => {
+                                                    stats_r.udp_audio_packets.fetch_add(1, Ordering::Relaxed);
+                                                    if udp_tx.send((channel, payload)).await.is_err() {
+                                                        break;
+                                                    }
+                                                }
+                                                UdpChannel::Control => {
+                                                    stats_r.udp_control_packets.fetch_add(1, Ordering::Relaxed);
+                                                    if udp_tx.send((channel, payload)).await.is_err() {
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        TunnelFrame::Ping { ts_us } => {
+                                            let _ = prio_tx_r.try_send(TunnelFrame::Pong { ts_us });
+                                        }
+                                        TunnelFrame::Pong { ts_us } => {
+                                            let rtt = (now_unix_us().saturating_sub(ts_us) / 1000) as u32;
+                                            stats_r.rtt_ms.store(rtt, Ordering::Relaxed);
+                                        }
+                                        other => {
+                                            dispatch_tcp_frame(other, &tcp_streams_r, &incoming_tx, &prio_tx_r).await;
+                                        }
+                                    }
+                                }
+                            }
+                            _ => break,
+                        }
+                    }
+                }
+            }
+            stats_r.closed.store(true, Ordering::Relaxed);
+            let _ = shutdown_tx_r.send(true);
+        });
+    }
+
+    // Full-duplex Writer task: priority/control/audio strictly preempt video bursts
     tokio::spawn(async move {
-        let (prio_tx, mut prio_rx) = mpsc::channel::<TunnelFrame>(512);
         let mut video_queue: VecDeque<Bytes> = VecDeque::with_capacity(RELAY_VIDEO_QUEUE_CAP);
-        let tcp_streams: Arc<Mutex<HashMap<u32, mpsc::Sender<Bytes>>>> =
-            Arc::new(Mutex::new(HashMap::new()));
         let mut keepalive_tick = tokio::time::interval(Duration::from_secs(5));
 
         loop {
-            // Drain priority frames before video frames to prevent relay bufferbloat
-            while let Ok(frame) = prio_rx.try_recv() {
-                if send_stream_frame(&mut framed, &mut cipher, &frame, &stats).await.is_err() {
-                    stats.closed.store(true, Ordering::Relaxed);
-                    return;
+            if *shutdown_rx_w.borrow() {
+                break;
+            }
+
+            let mut fed = false;
+            let mut should_close = false;
+
+            loop {
+                let mut progressed = false;
+                while let Ok(frame) = prio_rx.try_recv() {
+                    if feed_stream_frame(&mut framed_write, &mut encrypter, &frame, &stats)
+                        .await
+                        .is_err()
+                    {
+                        should_close = true;
+                        break;
+                    }
+                    fed = true;
+                    progressed = true;
+                }
+                if should_close {
+                    break;
+                }
+                while let Ok(cmd) = ctrl_rx.try_recv() {
+                    match handle_outbound_cmd(
+                        cmd,
+                        &tcp_streams,
+                        &prio_tx,
+                        &mut framed_write,
+                        &mut encrypter,
+                        &stats,
+                    )
+                    .await
+                    {
+                        Ok(true) => {
+                            should_close = true;
+                            break;
+                        }
+                        Ok(false) => {
+                            fed = true;
+                            progressed = true;
+                        }
+                        Err(_) => {
+                            should_close = true;
+                            break;
+                        }
+                    }
+                }
+                if should_close || !progressed {
+                    break;
                 }
             }
-            if let Some(vid) = video_queue.pop_front() {
+            if should_close {
+                break;
+            }
+
+            while let Ok(payload) = video_rx.try_recv() {
+                stats.udp_video_packets.fetch_add(1, Ordering::Relaxed);
+                if video_queue.len() >= RELAY_VIDEO_QUEUE_CAP {
+                    video_queue.pop_front();
+                    stats.dropped_video_packets.fetch_add(1, Ordering::Relaxed);
+                }
+                video_queue.push_back(payload);
+            }
+
+            let mut fed_video = 0usize;
+            while fed_video < MAX_VIDEO_BATCH {
+                if !prio_rx.is_empty() || !ctrl_rx.is_empty() {
+                    break;
+                }
+                let Some(vid) = video_queue.pop_front() else {
+                    break;
+                };
                 let frame = TunnelFrame::UdpDatagram {
                     channel: UdpChannel::Video,
                     payload: vid,
                 };
-                if send_stream_frame(&mut framed, &mut cipher, &frame, &stats).await.is_err() {
+                if feed_stream_frame(&mut framed_write, &mut encrypter, &frame, &stats)
+                    .await
+                    .is_err()
+                {
+                    should_close = true;
                     break;
                 }
-                continue;
+                fed = true;
+                fed_video += 1;
+            }
+            if should_close {
+                break;
+            }
+
+            if fed {
+                if framed_write.flush().await.is_err() {
+                    break;
+                }
+                if !video_queue.is_empty()
+                    || !prio_rx.is_empty()
+                    || !ctrl_rx.is_empty()
+                    || !video_rx.is_empty()
+                {
+                    continue;
+                }
             }
 
             tokio::select! {
                 biased;
-                Some(frame) = prio_rx.recv() => {
-                    if send_stream_frame(&mut framed, &mut cipher, &frame, &stats).await.is_err() {
+                _ = shutdown_rx_w.changed() => {
+                    if *shutdown_rx_w.borrow() {
                         break;
                     }
                 }
-                cmd = ctrl_rx.recv() => {
-                    match cmd {
-                        Some(OutboundCmd::OpenTcp { stream_id, service, mut rx_from_local, tx_to_local }) => {
-                            tcp_streams.lock().await.insert(stream_id, tx_to_local);
-                            let frame = TunnelFrame::TcpOpen { stream_id, service };
-                            if send_stream_frame(&mut framed, &mut cipher, &frame, &stats).await.is_err() {
+                res = prio_rx.recv() => {
+                    match res {
+                        Some(frame) => {
+                            if feed_stream_frame(&mut framed_write, &mut encrypter, &frame, &stats)
+                                .await
+                                .is_err()
+                            {
                                 break;
                             }
-                            let prio_tx_c = prio_tx.clone();
-                            let streams_c = tcp_streams.clone();
-                            tokio::spawn(async move {
-                                while let Some(chunk) = rx_from_local.recv().await {
-                                    if !chunk.is_empty()
-                                        && prio_tx_c
-                                            .send(TunnelFrame::TcpData { stream_id, payload: chunk })
-                                            .await
-                                            .is_err()
-                                    {
-                                        streams_c.lock().await.remove(&stream_id);
-                                        return;
-                                    }
-                                }
-                                let _ = prio_tx_c
-                                    .send(TunnelFrame::TcpData {
-                                        stream_id,
-                                        payload: Bytes::new(),
-                                    })
-                                    .await;
-                            });
-                        }
-                        Some(OutboundCmd::UdpCtrlOrAudio { channel, payload }) => {
-                            match channel {
-                                UdpChannel::Audio => {
-                                    stats.udp_audio_packets.fetch_add(1, Ordering::Relaxed);
-                                }
-                                UdpChannel::Control => {
-                                    stats.udp_control_packets.fetch_add(1, Ordering::Relaxed);
-                                }
-                                UdpChannel::Video => {
-                                    stats.udp_video_packets.fetch_add(1, Ordering::Relaxed);
-                                }
-                            }
-                            let frame = TunnelFrame::UdpDatagram { channel, payload };
-                            if send_stream_frame(&mut framed, &mut cipher, &frame, &stats).await.is_err() {
+                            if framed_write.flush().await.is_err() {
                                 break;
                             }
                         }
-                        Some(OutboundCmd::Close) | None => break,
+                        None => break,
                     }
                 }
-                Some(payload) = video_rx.recv() => {
-                    stats.udp_video_packets.fetch_add(1, Ordering::Relaxed);
-                    if video_queue.len() >= RELAY_VIDEO_QUEUE_CAP {
-                        video_queue.pop_front();
-                        stats.dropped_video_packets.fetch_add(1, Ordering::Relaxed);
+                res = ctrl_rx.recv() => {
+                    match res {
+                        Some(cmd) => {
+                            match handle_outbound_cmd(
+                                cmd,
+                                &tcp_streams,
+                                &prio_tx,
+                                &mut framed_write,
+                                &mut encrypter,
+                                &stats,
+                            )
+                            .await
+                            {
+                                Ok(true) | Err(_) => break,
+                                Ok(false) => {
+                                    if framed_write.flush().await.is_err() {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        None => break,
                     }
-                    video_queue.push_back(payload);
+                }
+                res = video_rx.recv() => {
+                    match res {
+                        Some(payload) => {
+                            stats.udp_video_packets.fetch_add(1, Ordering::Relaxed);
+                            if video_queue.len() >= RELAY_VIDEO_QUEUE_CAP {
+                                video_queue.pop_front();
+                                stats.dropped_video_packets.fetch_add(1, Ordering::Relaxed);
+                            }
+                            video_queue.push_back(payload);
+                        }
+                        None => break,
+                    }
                 }
                 _ = keepalive_tick.tick() => {
                     let frame = TunnelFrame::Ping { ts_us: now_unix_us() };
-                    if send_stream_frame(&mut framed, &mut cipher, &frame, &stats).await.is_err() {
+                    if feed_stream_frame(&mut framed_write, &mut encrypter, &frame, &stats)
+                        .await
+                        .is_err()
+                        || framed_write.flush().await.is_err()
+                    {
                         break;
-                    }
-                }
-                recv = framed.next() => {
-                    match recv {
-                        Some(Ok(mut bytes)) => {
-                            stats.rx_bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);
-                            if bytes.is_empty() {
-                                continue;
-                            }
-                            if let Some(c) = cipher.as_mut() {
-                                if c.decrypt(&mut bytes).is_err() {
-                                    break;
-                                }
-                            }
-                            if let Ok(frame) = TunnelFrame::decode(bytes.freeze()) {
-                                match frame {
-                                    TunnelFrame::UdpDatagram { channel, payload } => {
-                                        match channel {
-                                            UdpChannel::Video => {
-                                                stats.udp_video_packets.fetch_add(1, Ordering::Relaxed);
-                                                if udp_tx.try_send((channel, payload)).is_err() {
-                                                    stats.dropped_video_packets.fetch_add(1, Ordering::Relaxed);
-                                                }
-                                            }
-                                            UdpChannel::Audio => {
-                                                stats.udp_audio_packets.fetch_add(1, Ordering::Relaxed);
-                                                let _ = udp_tx.try_send((channel, payload));
-                                            }
-                                            UdpChannel::Control => {
-                                                stats.udp_control_packets.fetch_add(1, Ordering::Relaxed);
-                                                let _ = udp_tx.try_send((channel, payload));
-                                            }
-                                        }
-                                    }
-                                    TunnelFrame::Ping { ts_us } => {
-                                        let _ = prio_tx.try_send(TunnelFrame::Pong { ts_us });
-                                    }
-                                    TunnelFrame::Pong { ts_us } => {
-                                        let rtt = (now_unix_us().saturating_sub(ts_us) / 1000) as u32;
-                                        stats.rtt_ms.store(rtt, Ordering::Relaxed);
-                                    }
-                                    other => {
-                                        dispatch_tcp_frame(other, &tcp_streams, &incoming_tx, &prio_tx).await;
-                                    }
-                                }
-                            }
-                        }
-                        _ => break,
                     }
                 }
             }
         }
         stats.closed.store(true, Ordering::Relaxed);
+        let _ = shutdown_tx.send(true);
+        let _ = framed_write.get_mut().shutdown().await;
     });
 
     PeerSessionRunner {
@@ -489,20 +631,84 @@ fn spawn_stream_loop(
     }
 }
 
-async fn send_stream_frame(
-    framed: &mut Framed<TcpStream, BytesCodec>,
-    cipher: &mut Option<StreamCipher>,
+async fn handle_outbound_cmd(
+    cmd: OutboundCmd,
+    tcp_streams: &Arc<Mutex<HashMap<u32, mpsc::Sender<Bytes>>>>,
+    prio_tx: &mpsc::Sender<TunnelFrame>,
+    framed_write: &mut FramedWrite<OwnedWriteHalf, BytesCodec>,
+    encrypter: &mut Option<StreamEncrypter>,
+    stats: &SharedStats,
+) -> Result<bool> {
+    match cmd {
+        OutboundCmd::OpenTcp {
+            stream_id,
+            service,
+            mut rx_from_local,
+            tx_to_local,
+        } => {
+            tcp_streams.lock().await.insert(stream_id, tx_to_local);
+            let frame = TunnelFrame::TcpOpen { stream_id, service };
+            feed_stream_frame(framed_write, encrypter, &frame, stats).await?;
+            let prio_tx_c = prio_tx.clone();
+            let streams_c = tcp_streams.clone();
+            tokio::spawn(async move {
+                while let Some(chunk) = rx_from_local.recv().await {
+                    if !chunk.is_empty()
+                        && prio_tx_c
+                            .send(TunnelFrame::TcpData {
+                                stream_id,
+                                payload: chunk,
+                            })
+                            .await
+                            .is_err()
+                    {
+                        streams_c.lock().await.remove(&stream_id);
+                        return;
+                    }
+                }
+                let _ = prio_tx_c
+                    .send(TunnelFrame::TcpData {
+                        stream_id,
+                        payload: Bytes::new(),
+                    })
+                    .await;
+            });
+            Ok(false)
+        }
+        OutboundCmd::UdpCtrlOrAudio { channel, payload } => {
+            match channel {
+                UdpChannel::Audio => {
+                    stats.udp_audio_packets.fetch_add(1, Ordering::Relaxed);
+                }
+                UdpChannel::Control => {
+                    stats.udp_control_packets.fetch_add(1, Ordering::Relaxed);
+                }
+                UdpChannel::Video => {
+                    stats.udp_video_packets.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            let frame = TunnelFrame::UdpDatagram { channel, payload };
+            feed_stream_frame(framed_write, encrypter, &frame, stats).await?;
+            Ok(false)
+        }
+        OutboundCmd::Close => Ok(true),
+    }
+}
+
+async fn feed_stream_frame(
+    framed_write: &mut FramedWrite<OwnedWriteHalf, BytesCodec>,
+    encrypter: &mut Option<StreamEncrypter>,
     frame: &TunnelFrame,
     stats: &SharedStats,
 ) -> Result<()> {
     let raw = frame.encode();
-    let payload = if let Some(c) = cipher.as_mut() {
-        Bytes::from(c.encrypt(&raw)?)
+    let payload = if let Some(enc) = encrypter.as_mut() {
+        Bytes::from(enc.encrypt(&raw)?)
     } else {
         raw
     };
     stats.tx_bytes.fetch_add(payload.len() as u64, Ordering::Relaxed);
-    framed.send(payload).await?;
+    framed_write.feed(payload).await?;
     Ok(())
 }
 

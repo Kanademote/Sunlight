@@ -431,3 +431,185 @@ async fn e2e_pro_rustdesk_key_exchange_required_token_and_online() {
     agent.stop().await;
     srv.shutdown().await;
 }
+
+#[tokio::test]
+async fn e2e_relay_full_duplex_under_video_burst() {
+    let srv = MockRustDeskServer::start(MockServerOptions {
+        require_key: true,
+        same_intranet: false,
+        always_relay: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    // Custom mock Sunshine that blasts 250 1024-byte Video packets on first video ping
+    // while concurrently echoing Audio and Control packets.
+    let mut base_port = 55000u16;
+    let (vid_u, ctrl_u, aud_u) = loop {
+        let try_bind = || {
+            let v = std::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, base_port + 9)).ok()?;
+            let c = std::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, base_port + 10)).ok()?;
+            let a = std::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, base_port + 11)).ok()?;
+            v.set_nonblocking(true).ok()?;
+            c.set_nonblocking(true).ok()?;
+            a.set_nonblocking(true).ok()?;
+            Some((
+                UdpSocket::from_std(v).ok()?,
+                UdpSocket::from_std(c).ok()?,
+                UdpSocket::from_std(a).ok()?,
+            ))
+        };
+        if let Some(socks) = try_bind() {
+            break socks;
+        }
+        base_port += 40;
+    };
+
+    let vid_u = std::sync::Arc::new(vid_u);
+    let ctrl_u = std::sync::Arc::new(ctrl_u);
+    let aud_u = std::sync::Arc::new(aud_u);
+
+    let vid_task = tokio::spawn({
+        let vid_u = vid_u.clone();
+        async move {
+            let mut buf = [0u8; 2048];
+            if let Ok((_n, src)) = vid_u.recv_from(&mut buf).await {
+                for seq in 0u32..250 {
+                    let mut pkt = vec![0x56u8; 1024];
+                    pkt[..4].copy_from_slice(&seq.to_le_bytes());
+                    let _ = vid_u.send_to(&pkt, src).await;
+                }
+            }
+        }
+    });
+    let mut echo_tasks = Vec::new();
+    for (sock, tag) in [(ctrl_u, b"C:"), (aud_u, b"A:")] {
+        echo_tasks.push(tokio::spawn(async move {
+            let mut buf = [0u8; 2048];
+            while let Ok((n, src)) = sock.recv_from(&mut buf).await {
+                let mut reply = tag.to_vec();
+                reply.extend_from_slice(&buf[..n]);
+                let _ = sock.send_to(&reply, src).await;
+            }
+        }));
+    }
+
+    let net_cfg = NetworkConfig {
+        rendezvous_server: srv.rz_addr.to_string(),
+        nat_test_port: srv.nat_addr.port(),
+        relay_server: Some(srv.relay_addr.to_string()),
+        server_public_key: Some(srv.server_pk_b64.clone()),
+        enable_tcp_p2p: false,
+        force_relay: true,
+        connect_timeout_ms: 8000,
+    };
+
+    let host_id = PeerIdentity::generate();
+    let agent = start_rendezvous_agent(
+        net_cfg.clone(),
+        HostBridgeConfig {
+            target_base_port: base_port,
+            target_host: "127.0.0.1".to_owned(),
+        },
+        host_id.clone(),
+    )
+    .await
+    .unwrap();
+    wait_for_agent_ready(&agent).await;
+
+    let bridge = dial_peer_bridge(
+        12,
+        &net_cfg,
+        &DialOptions {
+            peer_id: host_id.id.clone(),
+            token: None,
+            force_relay: Some(true),
+            port_mode: PortMode::Ephemeral,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(bridge.endpoints.transport_mode, TransportMode::Relay);
+
+    let ep = bridge.endpoints.clone();
+    let cli_vid = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let cli_ctrl = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let cli_aud = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+
+    // Trigger host 250-packet video burst while simultaneously exchanging Audio & Control round-trips
+    cli_vid
+        .send_to(b"START_BURST", ("127.0.0.1", ep.video_port))
+        .await
+        .unwrap();
+
+    let (vid_res, ctrl_res, aud_res) = tokio::join!(
+        async {
+            let mut seen = std::collections::HashSet::new();
+            let mut buf = [0u8; 2048];
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+            while seen.len() < 250 && tokio::time::Instant::now() < deadline {
+                if let Ok(Ok((n, _))) =
+                    tokio::time::timeout(Duration::from_millis(500), cli_vid.recv_from(&mut buf))
+                        .await
+                {
+                    if n == 1024 {
+                        let seq = u32::from_le_bytes(buf[..4].try_into().unwrap());
+                        seen.insert(seq);
+                    }
+                }
+            }
+            seen.len()
+        },
+        async {
+            let mut buf = [0u8; 2048];
+            let mut ok_count = 0usize;
+            for i in 0..20usize {
+                let msg = format!("ctrl-{i}");
+                cli_ctrl
+                    .send_to(msg.as_bytes(), ("127.0.0.1", ep.control_port))
+                    .await
+                    .unwrap();
+                if let Ok(Ok((n, _))) =
+                    tokio::time::timeout(Duration::from_secs(2), cli_ctrl.recv_from(&mut buf)).await
+                {
+                    if &buf[..n] == format!("C:{msg}").as_bytes() {
+                        ok_count += 1;
+                    }
+                }
+            }
+            ok_count
+        },
+        async {
+            let mut buf = [0u8; 2048];
+            let mut ok_count = 0usize;
+            for i in 0..20usize {
+                let msg = format!("aud-{i}");
+                cli_aud
+                    .send_to(msg.as_bytes(), ("127.0.0.1", ep.audio_port))
+                    .await
+                    .unwrap();
+                if let Ok(Ok((n, _))) =
+                    tokio::time::timeout(Duration::from_secs(2), cli_aud.recv_from(&mut buf)).await
+                {
+                    if &buf[..n] == format!("A:{msg}").as_bytes() {
+                        ok_count += 1;
+                    }
+                }
+            }
+            ok_count
+        }
+    );
+
+    assert_eq!(vid_res, 250, "expected all 250 burst video packets");
+    assert_eq!(ctrl_res, 20, "expected all 20 concurrent control round-trips");
+    assert_eq!(aud_res, 20, "expected all 20 concurrent audio round-trips");
+
+    vid_task.abort();
+    for t in echo_tasks {
+        t.abort();
+    }
+    bridge.close().await;
+    agent.stop().await;
+    srv.shutdown().await;
+}
