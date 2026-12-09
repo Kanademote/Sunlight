@@ -165,35 +165,7 @@ OverlayMenuPanel::OverlayMenuPanel(QWindow* parent, OverlayWindowMode windowMode
         // compositor-wide cursor position. Re-entry cancels this timer in
         // event(), so an outstanding timeout means the pointer stayed out.
         if (OverlayWindowPolicy::usesParentCoordinates(m_WindowMode)) {
-            if (item.action == MenuAction::SetQualityPreset) {
-        const int preset = payload.toInt();
-        closeMenu();
-        if (m_QualityPresetCallback) {
-            m_QualityPresetCallback(preset);
-        }
-        return;
-    }
-    if (item.action == MenuAction::SetResolution) {
-        const QStringList parts = payload.split(QLatin1Char('x'));
-        if (parts.size() == 2) {
-            const int w = parts[0].toInt();
-            const int h = parts[1].toInt();
             closeMenu();
-            if (m_ResolutionCallback && w > 0 && h > 0) {
-                m_ResolutionCallback(w, h);
-            }
-        }
-        return;
-    }
-    if (item.action == MenuAction::SetFps) {
-        const int fps = payload.toInt();
-        closeMenu();
-        if (m_FpsCallback && fps > 0) {
-            m_FpsCallback(fps);
-        }
-        return;
-    }
-    closeMenu();
             return;
         }
 
@@ -201,35 +173,7 @@ OverlayMenuPanel::OverlayMenuPanel(QWindow* parent, OverlayWindowMode windowMode
                 m_ShadowMargin, m_ShadowMargin,
                 -m_ShadowMargin, -m_ShadowMargin);
         if (!contentGeometry.contains(QCursor::pos())) {
-            if (item.action == MenuAction::SetQualityPreset) {
-        const int preset = payload.toInt();
-        closeMenu();
-        if (m_QualityPresetCallback) {
-            m_QualityPresetCallback(preset);
-        }
-        return;
-    }
-    if (item.action == MenuAction::SetResolution) {
-        const QStringList parts = payload.split(QLatin1Char('x'));
-        if (parts.size() == 2) {
-            const int w = parts[0].toInt();
-            const int h = parts[1].toInt();
             closeMenu();
-            if (m_ResolutionCallback && w > 0 && h > 0) {
-                m_ResolutionCallback(w, h);
-            }
-        }
-        return;
-    }
-    if (item.action == MenuAction::SetFps) {
-        const int fps = payload.toInt();
-        closeMenu();
-        if (m_FpsCallback && fps > 0) {
-            m_FpsCallback(fps);
-        }
-        return;
-    }
-    closeMenu();
         }
         else {
             schedulePointerOutsideCheck();
@@ -1218,35 +1162,7 @@ void OverlayMenuPanel::beginInteraction()
 void OverlayMenuPanel::dismissOnOutsideClick(const QPoint& parentPosition)
 {
     if (m_Visible && !geometry().contains(parentPosition)) {
-        if (item.action == MenuAction::SetQualityPreset) {
-        const int preset = payload.toInt();
         closeMenu();
-        if (m_QualityPresetCallback) {
-            m_QualityPresetCallback(preset);
-        }
-        return;
-    }
-    if (item.action == MenuAction::SetResolution) {
-        const QStringList parts = payload.split(QLatin1Char('x'));
-        if (parts.size() == 2) {
-            const int w = parts[0].toInt();
-            const int h = parts[1].toInt();
-            closeMenu();
-            if (m_ResolutionCallback && w > 0 && h > 0) {
-                m_ResolutionCallback(w, h);
-            }
-        }
-        return;
-    }
-    if (item.action == MenuAction::SetFps) {
-        const int fps = payload.toInt();
-        closeMenu();
-        if (m_FpsCallback && fps > 0) {
-            m_FpsCallback(fps);
-        }
-        return;
-    }
-    closeMenu();
     }
 }
 
@@ -1257,35 +1173,7 @@ void OverlayMenuPanel::dismissOnOutsidePointerMove(const QPoint& parentPosition)
     }
 
     if (!geometry().contains(parentPosition)) {
-        if (item.action == MenuAction::SetQualityPreset) {
-        const int preset = payload.toInt();
         closeMenu();
-        if (m_QualityPresetCallback) {
-            m_QualityPresetCallback(preset);
-        }
-        return;
-    }
-    if (item.action == MenuAction::SetResolution) {
-        const QStringList parts = payload.split(QLatin1Char('x'));
-        if (parts.size() == 2) {
-            const int w = parts[0].toInt();
-            const int h = parts[1].toInt();
-            closeMenu();
-            if (m_ResolutionCallback && w > 0 && h > 0) {
-                m_ResolutionCallback(w, h);
-            }
-        }
-        return;
-    }
-    if (item.action == MenuAction::SetFps) {
-        const int fps = payload.toInt();
-        closeMenu();
-        if (m_FpsCallback && fps > 0) {
-            m_FpsCallback(fps);
-        }
-        return;
-    }
-    closeMenu();
     }
 }
 
@@ -1733,35 +1621,7 @@ void OverlayMenuPanel::mousePressEvent(QMouseEvent* event)
     int idx = itemAtPos(pos);
 
     if (idx == -3) {
-        if (item.action == MenuAction::SetQualityPreset) {
-        const int preset = payload.toInt();
         closeMenu();
-        if (m_QualityPresetCallback) {
-            m_QualityPresetCallback(preset);
-        }
-        return;
-    }
-    if (item.action == MenuAction::SetResolution) {
-        const QStringList parts = payload.split(QLatin1Char('x'));
-        if (parts.size() == 2) {
-            const int w = parts[0].toInt();
-            const int h = parts[1].toInt();
-            closeMenu();
-            if (m_ResolutionCallback && w > 0 && h > 0) {
-                m_ResolutionCallback(w, h);
-            }
-        }
-        return;
-    }
-    if (item.action == MenuAction::SetFps) {
-        const int fps = payload.toInt();
-        closeMenu();
-        if (m_FpsCallback && fps > 0) {
-            m_FpsCallback(fps);
-        }
-        return;
-    }
-    closeMenu();
         return;
     }
 
@@ -1997,35 +1857,7 @@ void OverlayMenuPanel::gamepadBack()
     if (m_CurrentLevel > 0) {
         navigateToLevel(0);
     } else {
-        if (item.action == MenuAction::SetQualityPreset) {
-        const int preset = payload.toInt();
         closeMenu();
-        if (m_QualityPresetCallback) {
-            m_QualityPresetCallback(preset);
-        }
-        return;
-    }
-    if (item.action == MenuAction::SetResolution) {
-        const QStringList parts = payload.split(QLatin1Char('x'));
-        if (parts.size() == 2) {
-            const int w = parts[0].toInt();
-            const int h = parts[1].toInt();
-            closeMenu();
-            if (m_ResolutionCallback && w > 0 && h > 0) {
-                m_ResolutionCallback(w, h);
-            }
-        }
-        return;
-    }
-    if (item.action == MenuAction::SetFps) {
-        const int fps = payload.toInt();
-        closeMenu();
-        if (m_FpsCallback && fps > 0) {
-            m_FpsCallback(fps);
-        }
-        return;
-    }
-    closeMenu();
     }
 }
 
