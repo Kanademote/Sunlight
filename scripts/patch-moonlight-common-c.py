@@ -33,6 +33,13 @@ void LiClearTunnelUdpPortOverrides(void) {
 
 """
 
+RTSP_PRE_AUDIO = """            if (g_TunnelAudioPortOverride != 0) {
+                AudioPortNumber = g_TunnelAudioPortOverride;
+                Limelog("Sunlight tunnel override Audio port (pre-notify): %u\\n", AudioPortNumber);
+            }
+
+            ret = notifyAudioPortNegotiationComplete();"""
+
 RTSP_APPLY = """    if (g_TunnelVideoPortOverride != 0) {
         VideoPortNumber = g_TunnelVideoPortOverride;
         Limelog("Sunlight tunnel override Video port: %u\\n", VideoPortNumber);
@@ -41,7 +48,7 @@ RTSP_APPLY = """    if (g_TunnelVideoPortOverride != 0) {
         ControlPortNumber = g_TunnelControlPortOverride;
         Limelog("Sunlight tunnel override Control port: %u\\n", ControlPortNumber);
     }
-    if (g_TunnelAudioPortOverride != 0) {
+    if (g_TunnelAudioPortOverride != 0 && AudioPortNumber != g_TunnelAudioPortOverride) {
         AudioPortNumber = g_TunnelAudioPortOverride;
         Limelog("Sunlight tunnel override Audio port: %u\\n", AudioPortNumber);
     }
@@ -65,19 +72,30 @@ def patch_limelight_h(path: Path) -> None:
 
 def patch_rtsp_c(path: Path) -> None:
     text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
-    if "LiSetTunnelUdpPortOverrides" in text:
+    changed = False
+
+    if "LiSetTunnelUdpPortOverrides" not in text:
+        sig_anchor = "int performRtspHandshake(PSERVER_INFORMATION serverInfo) {"
+        if sig_anchor not in text:
+            raise RuntimeError(f"Could not find performRtspHandshake anchor in {path}")
+        text = text.replace(sig_anchor, RTSP_FUNCS.lstrip("\n") + sig_anchor, 1)
+
+        ret_anchor = "    ret = 0;\n\nExit:"
+        if ret_anchor not in text:
+            raise RuntimeError(f"Could not find 'ret = 0; Exit:' anchor in {path}")
+        text = text.replace(ret_anchor, RTSP_APPLY + "\n\nExit:", 1)
+        changed = True
+
+    if "Sunlight tunnel override Audio port (pre-notify)" not in text:
+        audio_anchor = "            ret = notifyAudioPortNegotiationComplete();"
+        if audio_anchor not in text:
+            raise RuntimeError(f"Could not find notifyAudioPortNegotiationComplete anchor in {path}")
+        text = text.replace(audio_anchor, RTSP_PRE_AUDIO, 1)
+        changed = True
+
+    if not changed:
         print(f"Already patched: {path}")
         return
-
-    sig_anchor = "int performRtspHandshake(PSERVER_INFORMATION serverInfo) {"
-    if sig_anchor not in text:
-        raise RuntimeError(f"Could not find performRtspHandshake anchor in {path}")
-    text = text.replace(sig_anchor, RTSP_FUNCS.lstrip("\n") + sig_anchor, 1)
-
-    ret_anchor = "    ret = 0;\n\nExit:"
-    if ret_anchor not in text:
-        raise RuntimeError(f"Could not find 'ret = 0; Exit:' anchor in {path}")
-    text = text.replace(ret_anchor, RTSP_APPLY + "\n\nExit:", 1)
 
     path.write_text(text, encoding="utf-8")
     print(f"Patched: {path}")
