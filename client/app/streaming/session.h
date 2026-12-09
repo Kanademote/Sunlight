@@ -256,7 +256,7 @@ private:
     void requestStreamReconfigure(const QString& reason);
     void reconfigureStream();
     void rebuildSupportedVideoFormatsFromPrefs();
-    OverlayMenuPanel::StreamSettingsSnapshot buildOverlaySettingsSnapshot() const;
+    OverlayMenuPanel::StreamSettingsSnapshot buildOverlaySettingsSnapshot();
     void showStreamingToast(const QString& message, int durationMs = 2000);
     bool supportsSunshineCursorShortcut() const;
     void processQtOverlayEvents();

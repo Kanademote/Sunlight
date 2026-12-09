@@ -2874,7 +2874,7 @@ void Session::syncWaylandSdlWindowState()
 }
 #endif
 
-OverlayMenuPanel::StreamSettingsSnapshot Session::buildOverlaySettingsSnapshot() const
+OverlayMenuPanel::StreamSettingsSnapshot Session::buildOverlaySettingsSnapshot()
 {
     OverlayMenuPanel::StreamSettingsSnapshot snap;
     snap.width = m_Preferences->width;
