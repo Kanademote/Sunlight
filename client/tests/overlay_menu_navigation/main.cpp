@@ -87,8 +87,8 @@ int main(int argc, char **argv)
     panel.showAtCursor(0, 0, 1600, 1200, QPoint(400, 400), true);
     QTest::qWait(20);
     const int initialHeight = panel.height();
-    // Shadow + title + padding + four preceding rows + row center.
-    QTest::mouseClick(&panel, Qt::LeftButton, Qt::NoModifier, QPoint(140, 8 + 32 + 4 + 4 * 38 + 19));
+    // Shadow + title + padding + seven preceding rows + row center (USB Devices is row 7).
+    QTest::mouseClick(&panel, Qt::LeftButton, Qt::NoModifier, QPoint(140, 8 + 32 + 4 + 7 * 38 + 19));
     if (panel.height() >= initialHeight) qFatal("USB submenu did not open");
     QTest::qWait(700);
     if (!panel.isVisible()) qFatal("submenu closed while moving toward its devices");
@@ -142,18 +142,18 @@ int main(int argc, char **argv)
     panel.updateBitrateState(10000);
     panel.showAtCursor(0, 0, 1600, 1200, QPoint(400, 400), false);
     QTest::qWait(240);
-    // Enter the Bitrate submenu (row 2), then tap the 5 Mbps preset (row 3).
-    QTest::mouseClick(&panel, Qt::LeftButton, Qt::NoModifier,
-                      QPoint(140, 8 + 32 + 4 + 2 * 38 + 19));
+    // Enter the Bitrate submenu (row 3), then tap the 6 Mbps preset (row 3).
     QTest::mouseClick(&panel, Qt::LeftButton, Qt::NoModifier,
                       QPoint(140, 8 + 32 + 4 + 3 * 38 + 19));
-    if (lastBitrate != 5000 || bitrateCommits != 1) qFatal("preset tap did not commit");
+    QTest::mouseClick(&panel, Qt::LeftButton, Qt::NoModifier,
+                      QPoint(140, 8 + 32 + 4 + 3 * 38 + 19));
+    if (lastBitrate != 6000 || bitrateCommits != 1) qFatal("preset tap did not commit");
     if (!panel.isMenuVisible()) qFatal("preset tap closed the menu");
     // D-pad right scrubs upward but must wait out the commit debounce.
     panel.gamepadAdjustSlider(1);
-    if (bitrateCommits != 1 || lastBitrate != 5000) qFatal("scrub committed before debounce");
+    if (bitrateCommits != 1 || lastBitrate != 6000) qFatal("scrub committed before debounce");
     QTest::qWait(600);
-    if (bitrateCommits != 2 || lastBitrate <= 5000) qFatal("scrub never committed");
+    if (bitrateCommits != 2 || lastBitrate <= 6000) qFatal("scrub never committed");
     const int afterScrub = lastBitrate;
     // One wheel notch on the slider row steps again; A flushes immediately.
     QWheelEvent wheelUp(QPointF(140, 8 + 32 + 4 + 19), QPointF(),
@@ -180,7 +180,7 @@ int main(int argc, char **argv)
     if (bitrateCommits != 5 || lastBitrate > 2000)
         qFatal("track press near minimum failed: commits=%d last=%d", bitrateCommits, lastBitrate);
     QTest::mouseClick(&panel, Qt::LeftButton, Qt::NoModifier,
-                      QPoint(8 + 252, 8 + 32 + 4 + 19));
+                      QPoint(8 + 274, 8 + 32 + 4 + 19));
     panel.gamepadSelect();
     if (bitrateCommits != 6 || lastBitrate != 800000)
         qFatal("track press near maximum failed: commits=%d last=%d", bitrateCommits, lastBitrate);
@@ -188,8 +188,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < 40 && panel.isVisible(); i++) QTest::qWait(50);
     if (panel.isVisible()) qFatal("outside click after slider use failed to dismiss");
 
-    // Mouse submenu groups M/C/N/Z. The Sunshine-only action is disabled for
-    // other hosts and dispatches normally after Sunshine is detected.
+    // Mouse submenu groups UU-Remote Smart/Host/Client modes plus lock/reverse/Sunshine/ungrab.
     int mouseActions = 0;
     OverlayMenuPanel::MenuAction lastMouseAction = OverlayMenuPanel::MenuAction::MenuActionMax;
     panel.setActionCallback([&](OverlayMenuPanel::MenuAction action) {
@@ -199,32 +198,37 @@ int main(int argc, char **argv)
     panel.updateMouseState(false, false, false, true);
     panel.showAtCursor(0, 0, 1600, 1200, QPoint(400, 400), false);
     QTest::qWait(240);
-    // USB is available, so the Mouse entry follows it at top-level row 5.
+    // Mouse entry is at top-level row 4. ToggleHostCursor is row 5 inside Mouse submenu.
     QTest::mouseClick(&panel, Qt::LeftButton, Qt::NoModifier,
-                      QPoint(140, 8 + 32 + 4 + 5 * 38 + 19));
+                      QPoint(140, 8 + 32 + 4 + 4 * 38 + 19));
     QTest::qWait(180);
     QTest::mouseClick(&panel, Qt::LeftButton, Qt::NoModifier,
-                      QPoint(140, 8 + 32 + 4 + 2 * 38 + 19));
+                      QPoint(140, 8 + 32 + 4 + 5 * 38 + 19));
     if (mouseActions != 0 || !panel.isMenuVisible())
         qFatal("unsupported host cursor action fired");
 
     panel.updateMouseState(false, false, true, true);
-    const OverlayMenuPanel::MenuAction expectedMouseActions[] = {
-        OverlayMenuPanel::MenuAction::ToggleMouseMode,
-        OverlayMenuPanel::MenuAction::ToggleCursorHide,
-        OverlayMenuPanel::MenuAction::ToggleHostCursor, OverlayMenuPanel::MenuAction::UngrabInput
+    const struct {
+        int row;
+        OverlayMenuPanel::MenuAction action;
+    } expectedMouseRows[] = {
+        { 0, OverlayMenuPanel::MenuAction::SetMouseModeSmart },
+        { 1, OverlayMenuPanel::MenuAction::SetMouseModeHost },
+        { 2, OverlayMenuPanel::MenuAction::SetMouseModeClient },
+        { 5, OverlayMenuPanel::MenuAction::ToggleHostCursor },
+        { 6, OverlayMenuPanel::MenuAction::UngrabInput },
     };
-    for (int row = 0; row < 4; ++row) {
-        if (row != 0) {
+    for (int i = 0; i < 5; ++i) {
+        if (i != 0) {
             panel.showAtCursor(0, 0, 1600, 1200, QPoint(400, 400), false);
             QTest::qWait(180);
             QTest::mouseClick(&panel, Qt::LeftButton, Qt::NoModifier,
-                              QPoint(140, 8 + 32 + 4 + 5 * 38 + 19));
+                              QPoint(140, 8 + 32 + 4 + 4 * 38 + 19));
             QTest::qWait(180);
         }
         QTest::mouseClick(&panel, Qt::LeftButton, Qt::NoModifier,
-                          QPoint(140, 8 + 32 + 4 + row * 38 + 19));
-        if (mouseActions != row + 1 || lastMouseAction != expectedMouseActions[row])
+                          QPoint(140, 8 + 32 + 4 + expectedMouseRows[i].row * 38 + 19));
+        if (mouseActions != i + 1 || lastMouseAction != expectedMouseRows[i].action)
             qFatal("mouse submenu did not dispatch the expected action");
         QTest::qWait(180);
     }

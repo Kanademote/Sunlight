@@ -19,6 +19,22 @@ public:
 
     Q_INVOKABLE void save();
 
+    enum QualityPreset
+    {
+        QP_SMOOTH = 0,
+        QP_HD = 1,
+        QP_ULTRA_HD = 2,
+        QP_ORIGINAL = 3,
+        QP_SHARP_TEXT = 4,
+        QP_CUSTOM = 5,
+    };
+    Q_ENUM(QualityPreset)
+
+    Q_INVOKABLE void applyQualityPreset(QualityPreset preset,
+                                        int nativeWidth = 0,
+                                        int nativeHeight = 0,
+                                        int nativeFps = 60);
+
     void reload();
 
     // Applies a process-local UI navigation override. save() keeps the user's
@@ -233,6 +249,7 @@ public:
         MM_RELATIVE = 0,
         MM_ABSOLUTE_VIDEO = 1,
         MM_ABSOLUTE_LOCAL = 2,
+        MM_SMART = 3,
     };
     Q_ENUM(MouseMode)
 
@@ -257,6 +274,7 @@ public:
     Q_PROPERTY(bool detectNetworkBlocking MEMBER detectNetworkBlocking NOTIFY detectNetworkBlockingChanged)
     Q_PROPERTY(bool showPerformanceOverlay MEMBER showPerformanceOverlay NOTIFY showPerformanceOverlayChanged)
     Q_PROPERTY(AudioConfig audioConfig MEMBER audioConfig NOTIFY audioConfigChanged)
+    Q_PROPERTY(QualityPreset qualityPreset MEMBER qualityPreset NOTIFY qualityPresetChanged)
     Q_PROPERTY(VideoCodecConfig videoCodecConfig MEMBER videoCodecConfig NOTIFY videoCodecConfigChanged)
     Q_PROPERTY(bool enablePyrowave MEMBER enablePyrowave NOTIFY enablePyrowaveChanged)
     Q_PROPERTY(bool pyrowaveAvailable READ pyrowaveAvailable CONSTANT)
@@ -331,6 +349,7 @@ public:
     static bool isAbsoluteMouseMode(MouseMode mode) { return mode != MM_RELATIVE; }
     static MouseMode toggleMouseInputMode(MouseMode mode, MouseMode& lastAbsoluteMode);
     static MouseMode toggleMouseCursorMode(MouseMode mode);
+    static MouseMode cycleMouseMode(MouseMode current);
     static bool showHostCursorLocally(MouseMode mode, bool hostSupportsCursor,
                                       bool hostCursorVisible);
     bool absoluteTouchMode;
@@ -376,6 +395,7 @@ public:
     double hdrMaxBrightness;
     double hdrMinBrightness;
     double hdrMaxAverageBrightness;
+    QualityPreset qualityPreset;
     bool enableYUV444;
     VideoDecoderSelection videoDecoderSelection;
     WindowMode windowMode;
@@ -419,6 +439,7 @@ signals:
     void hdrModeChanged();
     void hdrBrightnessModeChanged();
     void hdrBrightnessValuesChanged();
+    void qualityPresetChanged();
     void enableYUV444Changed();
     void videoDecoderSelectionChanged();
     void uiDisplayModeChanged();
@@ -479,6 +500,6 @@ private:
     bool m_HasGamepadUiNavigationLaunchOverride;
     bool m_PersistedGamepadUiNavigation;
     bool m_HasMouseModeLaunchOverride = false;
-    MouseMode m_PersistedMouseMode = MM_RELATIVE;
+    MouseMode m_PersistedMouseMode = MM_SMART;
 };
 

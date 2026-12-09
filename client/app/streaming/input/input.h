@@ -248,6 +248,18 @@ public:
     int getLocalCursorMode() const;
 
     StreamingPreferences::MouseMode getMouseMode() const { return m_MouseMode; }
+    bool isSmartRelativeLocked() const { return m_SmartRelativeLock; }
+    bool isEffectiveRelativeMouseMode() const
+    {
+        return m_MouseMode == StreamingPreferences::MM_RELATIVE ||
+               (m_MouseMode == StreamingPreferences::MM_SMART && m_SmartRelativeLock);
+    }
+
+    void updateStreamDimensions(int streamWidth, int streamHeight);
+    void setMouseMode(StreamingPreferences::MouseMode mode);
+    void toggleSmartRelativeLock();
+    void setReverseScrollDirection(bool reverse);
+    void setCaptureSystemKeysMode(StreamingPreferences::CaptureSysKeysMode mode);
 
     static
     QString getUnmappedGamepads();
@@ -265,6 +277,7 @@ public:
         KeyComboTogglePointerRegionLock,
         KeyComboQuitAndExit,
         KeyComboToggleKeyboardGrab,
+        KeyComboToggleSmartGameLock,
         KeyComboMax
     };
 
@@ -309,7 +322,7 @@ public:
 private:
     bool isAbsoluteMouseMode() const
     {
-        return StreamingPreferences::isAbsoluteMouseMode(m_MouseMode);
+        return !isEffectiveRelativeMouseMode();
     }
     void getWindowCoordinateSize(int* width, int* height) const;
     SDL_Rect getVideoRegion() const;
@@ -470,9 +483,12 @@ private:
     QString m_OldIgnoreDevices;
     QString m_OldIgnoreDevicesExcept;
     QStringList m_IgnoreDeviceGuids;
+    StreamingPreferences& m_Prefs;
     StreamingPreferences::CaptureSysKeysMode m_CaptureSystemKeysMode;
     StreamingPreferences::MouseMode m_MouseMode;
     StreamingPreferences::MouseMode m_LastAbsoluteMouseMode;
+    bool m_SmartRelativeLock = false;
+    bool m_SmartManualLock = false;
     bool m_VideoStretched = false;
     bool m_HostCursorHintShown = false;
     bool m_CursorFallbackHintShown = false;

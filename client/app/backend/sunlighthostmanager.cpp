@@ -55,6 +55,12 @@ SunlightHostManager::SunlightHostManager(QObject* parent)
     }
     m_HostEncoder = settings.value("hostEncoder").toString().trimmed();
     m_HostCaptureMethod = settings.value("hostCaptureMethod").toString().trimmed();
+    m_HostQualityPreset = settings.value("hostQualityPreset", QStringLiteral("balanced")).toString().trimmed().toLower();
+    if (m_HostQualityPreset != QStringLiteral("speed")
+        && m_HostQualityPreset != QStringLiteral("balanced")
+        && m_HostQualityPreset != QStringLiteral("ultra")) {
+        m_HostQualityPreset = QStringLiteral("balanced");
+    }
     m_AutoStart = settings.value("autoStart", false).toBool();
     m_UseSystemService = settings.value("useSystemService", false).toBool();
     bool legacyPlain = false;
@@ -425,6 +431,30 @@ void SunlightHostManager::setHostCaptureMethod(const QString& method)
     emit configChanged();
 }
 
+QString SunlightHostManager::hostQualityPreset() const
+{
+    return m_HostQualityPreset;
+}
+
+void SunlightHostManager::setHostQualityPreset(const QString& preset)
+{
+    QString clean = preset.trimmed().toLower();
+    if (clean != QStringLiteral("speed")
+        && clean != QStringLiteral("balanced")
+        && clean != QStringLiteral("ultra")) {
+        clean = QStringLiteral("balanced");
+    }
+    if (m_HostQualityPreset == clean) {
+        return;
+    }
+    m_HostQualityPreset = clean;
+    QSettings settings;
+    settings.beginGroup(SETTINGS_GROUP);
+    settings.setValue("hostQualityPreset", m_HostQualityPreset);
+    settings.endGroup();
+    emit configChanged();
+}
+
 void SunlightHostManager::setAutoStartHost(bool enabled)
 {
     if (m_AutoStart == enabled) {
@@ -493,6 +523,28 @@ bool SunlightHostManager::ensureManagedConfigAndCreds(const QString& binPath)
     }
     if (!m_HostCaptureMethod.isEmpty()) {
         managedValues.insert(QStringLiteral("capture"), m_HostCaptureMethod);
+    }
+
+    // Streaming sharpness & latency defaults (UU-Remote aligned host tuning)
+    managedValues.insert(QStringLiteral("hevc_mode"), QStringLiteral("2"));
+    managedValues.insert(QStringLiteral("fec_percentage"), QStringLiteral("10"));
+    managedValues.insert(QStringLiteral("nvenc_vbv_increase"), QStringLiteral("0"));
+    managedValues.insert(QStringLiteral("min_threads"), QStringLiteral("2"));
+    if (m_HostQualityPreset == QStringLiteral("speed")) {
+        managedValues.insert(QStringLiteral("nvenc_preset"), QStringLiteral("1"));
+        managedValues.insert(QStringLiteral("nvenc_spatial_aq"), QStringLiteral("disabled"));
+        managedValues.insert(QStringLiteral("nvenc_twopass"), QStringLiteral("quarter_res"));
+        managedValues.insert(QStringLiteral("qp"), QStringLiteral("26"));
+    } else if (m_HostQualityPreset == QStringLiteral("ultra")) {
+        managedValues.insert(QStringLiteral("nvenc_preset"), QStringLiteral("6"));
+        managedValues.insert(QStringLiteral("nvenc_spatial_aq"), QStringLiteral("enabled"));
+        managedValues.insert(QStringLiteral("nvenc_twopass"), QStringLiteral("full_res"));
+        managedValues.insert(QStringLiteral("qp"), QStringLiteral("18"));
+    } else {
+        managedValues.insert(QStringLiteral("nvenc_preset"), QStringLiteral("4"));
+        managedValues.insert(QStringLiteral("nvenc_spatial_aq"), QStringLiteral("enabled"));
+        managedValues.insert(QStringLiteral("nvenc_twopass"), QStringLiteral("quarter_res"));
+        managedValues.insert(QStringLiteral("qp"), QStringLiteral("22"));
     }
 
     QStringList existingLines;

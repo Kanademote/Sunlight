@@ -436,39 +436,21 @@ Column {
         visible: settingsPage.category === "input" && hasVisibleContent
         title: qsTr("Mouse")
 
-        ToggleRow {
-            title: qsTr("Absolute mouse mode")
-            searchKeywords: "Absolute mouse mode relative mouse mode remote desktop games"
-            description: qsTr("Send mouse position instead of movement. Best for remote desktop; relative mode is better for most games.") + " " +
-                         qsTr("You can toggle this while streaming using Ctrl+Alt+Shift+M.") + "\n\n" +
-                         qsTr("NOTE: Due to a bug in GeForce Experience, this option may not work properly if your host PC has multiple monitors.")
-            checked: StreamingPreferences.mouseMode !== StreamingPreferences.MM_RELATIVE
-            onToggled: function(value) {
-                if (value) {
-                    StreamingPreferences.mouseMode = settingsPage.lastAbsoluteMouseMode
-                }
-                else {
-                    settingsPage.lastAbsoluteMouseMode = StreamingPreferences.mouseMode === StreamingPreferences.MM_ABSOLUTE_VIDEO
-                                                      ? StreamingPreferences.MM_ABSOLUTE_VIDEO
-                                                      : StreamingPreferences.MM_ABSOLUTE_LOCAL
-                    StreamingPreferences.mouseMode = StreamingPreferences.MM_RELATIVE
-                }
+        ChoiceRow {
+            title: qsTr("Mouse mode")
+            searchKeywords: "Mouse mode smart host client relative absolute local cursor"
+            description: qsTr("Smart mouse works on desktop without double cursors and locks into 3D games when the cursor hides (Ctrl+Alt+Shift+G to manual lock). Host mouse sends raw deltas for 3D games. Client mouse renders a responsive local pointer.") + " " +
+                         qsTr("You can cycle mouse modes while streaming using Ctrl+Alt+Shift+M.")
+            selectedValue: StreamingPreferences.mouseMode
+            onValueActivated: function(value) {
+                StreamingPreferences.mouseMode = value
             }
-        }
 
-        ToggleRow {
-            title: qsTr("Display remote cursor locally")
-            searchKeywords: "Display remote cursor locally show local cursor pointer"
-            description: qsTr("Use the local pointer to show the remote cursor. Cursor shape depends on host support. Requires absolute mouse mode.") + " " +
-                         qsTr("You can toggle this while streaming using Ctrl+Alt+Shift+C.") + "\n\n" +
-                         qsTranslate("MouseModeStatus", "If the desktop cursor is missing, press Ctrl+Alt+Shift+N to toggle the Sunshine video cursor.")
-            controlEnabled: StreamingPreferences.mouseMode !== StreamingPreferences.MM_RELATIVE
-            checked: StreamingPreferences.mouseMode === StreamingPreferences.MM_ABSOLUTE_LOCAL
-            onToggled: function(value) {
-                if (StreamingPreferences.mouseMode !== StreamingPreferences.MM_RELATIVE) {
-                    StreamingPreferences.mouseMode = value ? StreamingPreferences.MM_ABSOLUTE_LOCAL
-                                                          : StreamingPreferences.MM_ABSOLUTE_VIDEO
-                }
+            model: ListModel {
+                ListElement { text: qsTr("Smart mouse (Recommended)"); val: StreamingPreferences.MM_SMART }
+                ListElement { text: qsTr("Host mouse (Game / Relative)"); val: StreamingPreferences.MM_RELATIVE }
+                ListElement { text: qsTr("Client mouse (Local cursor)"); val: StreamingPreferences.MM_ABSOLUTE_LOCAL }
+                ListElement { text: qsTr("Host mouse (Absolute video)"); val: StreamingPreferences.MM_ABSOLUTE_VIDEO }
             }
         }
 

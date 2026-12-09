@@ -145,5 +145,21 @@ Column {
                 }
             }
         }
+
+        ChoiceRow {
+            title: qsTr("Host Encoding Quality")
+            searchKeywords: "host quality nvenc qp aq preset"
+            description: qsTr("Controls NVENC sharpness, Spatial AQ, two-pass analysis, and FEC overhead. Click 'Apply & Restart' above after changing.")
+            selectedValue: SunlightHostManager.hostQualityPreset
+            onValueActivated: function(value) {
+                SunlightHostManager.hostQualityPreset = String(value)
+            }
+
+            model: ListModel {
+                ListElement { text: qsTr("Low Latency (P1)"); val: "speed" }
+                ListElement { text: qsTr("Balanced HD (P4 + Spatial AQ)"); val: "balanced" }
+                ListElement { text: qsTr("Ultra Sharp (P6 + Full Two-Pass)"); val: "ultra" }
+            }
+        }
     }
 }

@@ -13,16 +13,16 @@ StreamingPreferences::MouseMode StreamingPreferences::loadMouseMode(const QSetti
     if (settings.contains(mouseModeKey)) {
         bool ok = false;
         const int mode = settings.value(mouseModeKey).toInt(&ok);
-        if (ok && mode >= MM_RELATIVE && mode <= MM_ABSOLUTE_LOCAL) {
+        if (ok && mode >= MM_RELATIVE && mode <= MM_SMART) {
             return static_cast<MouseMode>(mode);
         }
-        return MM_RELATIVE;
+        return MM_SMART;
     }
 
-    // A new installation defaults to desktop pointer mode. Existing settings
+    // A new installation defaults to Smart mouse mode (UU-Remote style). Existing settings
     // are migrated separately so upgrading does not replace a saved choice.
     if (!settings.contains(legacyAbsoluteKey) && !settings.contains(legacyLocalCursorKey)) {
-        return settings.contains("defaultver") ? MM_RELATIVE : MM_ABSOLUTE_LOCAL;
+        return settings.contains("defaultver") ? MM_RELATIVE : MM_SMART;
     }
 
     const bool absolute = settings.value(legacyAbsoluteKey, false).toBool();
@@ -54,6 +54,20 @@ StreamingPreferences::MouseMode StreamingPreferences::toggleMouseCursorMode(Mous
         return MM_ABSOLUTE_LOCAL;
     }
     return mode == MM_ABSOLUTE_LOCAL ? MM_ABSOLUTE_VIDEO : MM_RELATIVE;
+}
+
+StreamingPreferences::MouseMode StreamingPreferences::cycleMouseMode(MouseMode current)
+{
+    switch (current) {
+    case MM_SMART:
+        return MM_RELATIVE;
+    case MM_RELATIVE:
+        return MM_ABSOLUTE_LOCAL;
+    case MM_ABSOLUTE_LOCAL:
+    case MM_ABSOLUTE_VIDEO:
+    default:
+        return MM_SMART;
+    }
 }
 
 bool StreamingPreferences::showHostCursorLocally(MouseMode mode, bool hostSupportsCursor,

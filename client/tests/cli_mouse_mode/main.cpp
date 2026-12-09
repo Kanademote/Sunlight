@@ -153,9 +153,11 @@ int main(int argc, char* argv[])
     };
 
     for (int initial = StreamingPreferences::MM_RELATIVE;
-         initial <= StreamingPreferences::MM_ABSOLUTE_LOCAL; ++initial) {
+         initial <= StreamingPreferences::MM_SMART; ++initial) {
         const QString suffix = QString(" (initial %1)").arg(initial);
         expectSuccess("preserve settings" + suffix, initial, {}, initial);
+        expectSuccess("smart" + suffix, initial, { "--mouse-mode", "smart" },
+                      StreamingPreferences::MM_SMART);
         expectSuccess("relative" + suffix, initial, { "--mouse-mode", "relative" },
                       StreamingPreferences::MM_RELATIVE);
         expectSuccess("absolute-video" + suffix, initial, { "--mouse-mode", "absolute-video" },

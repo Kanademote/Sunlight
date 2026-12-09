@@ -128,6 +128,9 @@ fn new_reusable_tcp_socket(domain: Domain, local_addr: Option<SocketAddr>) -> Re
     #[cfg(all(unix, not(target_os = "solaris"), not(target_os = "illumos")))]
     let _ = sock.set_reuse_port(true);
     sock.set_nonblocking(true)?;
+    // Cap per-socket TCP buffers so congested relay/P2P_TCP links shed stale video quickly instead of multi-second bufferbloat.
+    let _ = sock.set_send_buffer_size(256 * 1024);
+    let _ = sock.set_recv_buffer_size(512 * 1024);
     if let Some(local) = local_addr {
         sock.bind(&local.into())?;
     }

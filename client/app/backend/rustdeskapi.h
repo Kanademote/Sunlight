@@ -45,6 +45,11 @@ class RustDeskApiManager : public QObject
     Q_PROPERTY(QVariantList deviceGroups READ deviceGroups NOTIFY directoryChanged)
     Q_PROPERTY(QVariantList accessiblePeers READ accessiblePeers NOTIFY directoryChanged)
     Q_PROPERTY(QVariantList directoryPeers READ directoryPeers NOTIFY directoryChanged)
+    Q_PROPERTY(QVariantList pagedDirectoryPeers READ pagedDirectoryPeers NOTIFY directoryChanged)
+    Q_PROPERTY(int directoryPage READ directoryPage NOTIFY directoryPageChanged)
+    Q_PROPERTY(int directoryTotalPages READ directoryTotalPages NOTIFY directoryPageChanged)
+    Q_PROPERTY(int directoryTotalCount READ directoryTotalCount NOTIFY directoryChanged)
+    Q_PROPERTY(int directoryPageSize READ directoryPageSize CONSTANT)
 
     Q_PROPERTY(QString selectedSourceFilter READ selectedSourceFilter WRITE setSelectedSourceFilter NOTIFY filterChanged)
     Q_PROPERTY(QString selectedTagFilter READ selectedTagFilter WRITE setSelectedTagFilter NOTIFY filterChanged)
@@ -85,6 +90,11 @@ public:
     QVariantList deviceGroups() const { return m_DeviceGroups; }
     QVariantList accessiblePeers() const { return m_AccessiblePeers; }
     QVariantList directoryPeers() const { return m_FilteredDirectoryPeers; }
+    QVariantList pagedDirectoryPeers() const { return m_PagedDirectoryPeers; }
+    int directoryPage() const { return m_DirectoryPage; }
+    int directoryTotalPages() const { return m_DirectoryTotalPages; }
+    int directoryTotalCount() const { return m_FilteredDirectoryPeers.size(); }
+    int directoryPageSize() const;
 
     QString selectedSourceFilter() const { return m_SelectedSourceFilter; }
     void setSelectedSourceFilter(const QString& filter);
@@ -104,6 +114,14 @@ public:
     Q_INVOKABLE void syncDirectory();
     Q_INVOKABLE void refreshOnlineStates();
     Q_INVOKABLE void clearFeedback();
+
+    // Directory pagination & pinning
+    Q_INVOKABLE void setDirectoryPage(int page);
+    Q_INVOKABLE void nextDirectoryPage();
+    Q_INVOKABLE void prevDirectoryPage();
+    Q_INVOKABLE void jumpToDirectoryPage(const QString& pageText);
+    Q_INVOKABLE void togglePinPeer(const QString& peerId);
+    Q_INVOKABLE bool isPeerPinned(const QString& peerId) const;
 
     // Address book CRUD
     Q_INVOKABLE void addPeerToAddressBook(const QString& abGuid,
@@ -132,6 +150,7 @@ signals:
     void challengeChanged();
     void oidcChanged();
     void directoryChanged();
+    void directoryPageChanged();
     void filterChanged();
 
 private:
@@ -148,6 +167,8 @@ private:
     void setToken(const QString& token);
     void saveSessionState();
     void loadSessionState();
+    void savePinnedPeerIds() const;
+    void updatePagedDirectorySlice();
     void resetSession(bool resetDirectory, const QString& reason = QString());
     void applyUserPayload(const QJsonObject& userObj);
     void handleLoginResponse(const QJsonObject& obj, const QString& fallbackUsername);
@@ -232,6 +253,10 @@ private:
     QVariantList m_DeviceGroups;
     QVariantList m_AccessiblePeers;
     QVariantList m_FilteredDirectoryPeers;
+    QVariantList m_PagedDirectoryPeers;
+    QStringList m_PinnedPeerIds;
+    int m_DirectoryPage = 1;
+    int m_DirectoryTotalPages = 1;
     QMap<QString, bool> m_OnlineStates;
 
     QString m_SelectedSourceFilter = QStringLiteral("all");

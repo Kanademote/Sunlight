@@ -23,8 +23,8 @@ int main(int argc, char** argv)
     QSettings settings(directory.filePath("mouse-mode.ini"), QSettings::IniFormat);
     using P = StreamingPreferences;
 
-    require(P::loadMouseMode(settings) == P::MM_ABSOLUTE_LOCAL,
-            "new installations must default to local desktop cursor mode");
+    require(P::loadMouseMode(settings) == P::MM_SMART,
+            "new installations must default to smart mouse mode");
     settings.setValue("defaultver", 1);
     require(P::loadMouseMode(settings) == P::MM_RELATIVE,
             "existing installations without stored mouse options must keep the old default");
@@ -42,13 +42,13 @@ int main(int argc, char** argv)
     require(P::loadMouseMode(settings) == P::MM_ABSOLUTE_LOCAL,
             "legacy local cursor selection must enable absolute input");
     settings.setValue("mouseMode", "invalid");
-    require(P::loadMouseMode(settings) == P::MM_RELATIVE,
-            "invalid stored modes must fall back to relative input");
+    require(P::loadMouseMode(settings) == P::MM_SMART,
+            "invalid stored modes must fall back to smart mouse mode");
     settings.setValue("mouseMode", 42);
-    require(P::loadMouseMode(settings) == P::MM_RELATIVE,
-            "unknown stored modes must fall back to relative input");
+    require(P::loadMouseMode(settings) == P::MM_SMART,
+            "unknown stored modes must fall back to smart mouse mode");
 
-    for (auto mode : { P::MM_RELATIVE, P::MM_ABSOLUTE_VIDEO, P::MM_ABSOLUTE_LOCAL }) {
+    for (auto mode : { P::MM_RELATIVE, P::MM_ABSOLUTE_VIDEO, P::MM_ABSOLUTE_LOCAL, P::MM_SMART }) {
         P::saveMouseMode(settings, mode);
         require(P::loadMouseMode(settings) == mode, "stored mode must round-trip");
         require(settings.value("mouseacceleration").toBool() == (mode != P::MM_RELATIVE),
@@ -78,6 +78,14 @@ int main(int argc, char** argv)
             "a hidden host cursor should also be hidden locally");
     require(!P::showHostCursorLocally(P::MM_ABSOLUTE_VIDEO, true, true),
             "video cursor mode must not display a second local cursor");
+    require(!P::showHostCursorLocally(P::MM_SMART, true, true),
+            "smart mouse mode must not display a second local cursor");
+    require(P::cycleMouseMode(P::MM_SMART) == P::MM_RELATIVE,
+            "cycleMouseMode must move smart -> relative");
+    require(P::cycleMouseMode(P::MM_RELATIVE) == P::MM_ABSOLUTE_LOCAL,
+            "cycleMouseMode must move relative -> absolute-local");
+    require(P::cycleMouseMode(P::MM_ABSOLUTE_LOCAL) == P::MM_SMART,
+            "cycleMouseMode must move absolute-local -> smart");
 
     bool hintShown = false;
     require(!MouseModeStatus::takeOverlayShortcutHint(false, true, hintShown) && !hintShown,

@@ -68,6 +68,12 @@ SystemProperties::SystemProperties()
     isLinux = false;
 #endif
 
+#ifdef Q_OS_WIN32
+    isWindows = true;
+#else
+    isWindows = false;
+#endif
+
 #if defined(Q_OS_WIN32) || defined(Q_OS_DARWIN) || defined(Q_OS_LINUX)
     // Windows attaches to an external usbipd-win server; macOS ships the
     // moonlight-usbd helper (usbipdcpp) inside the app bundle; Linux wraps

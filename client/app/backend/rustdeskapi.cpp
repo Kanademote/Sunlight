@@ -17,10 +17,12 @@
 #include <QSysInfo>
 #include <QUrl>
 #include <QUrlQuery>
+#include <algorithm>
 
 namespace {
 constexpr const char* API_SETTINGS_GROUP = "RustDeskApi";
 constexpr int AB_PAGE_SIZE = 100;
+constexpr int DIRECTORY_PAGE_SIZE = 5;
 constexpr int OIDC_MAX_POLLS = 180;
 }
 
@@ -134,9 +136,25 @@ void RustDeskApiManager::loadSessionState()
     m_DisplayName = settings.value(QStringLiteral("displayName")).toString();
     m_Email = settings.value(QStringLiteral("email")).toString();
     m_IsAdmin = settings.value(QStringLiteral("isAdmin")).toBool();
+    m_PinnedPeerIds.clear();
+    const QStringList rawPinned = settings.value(QStringLiteral("pinnedPeerIds")).toStringList();
+    for (const QString& id : rawPinned) {
+        const QString clean = id.trimmed();
+        if (!clean.isEmpty() && !m_PinnedPeerIds.contains(clean)) {
+            m_PinnedPeerIds.append(clean);
+        }
+    }
     settings.endGroup();
 
     setToken(tok);
+}
+
+void RustDeskApiManager::savePinnedPeerIds() const
+{
+    QSettings settings;
+    settings.beginGroup(API_SETTINGS_GROUP);
+    settings.setValue(QStringLiteral("pinnedPeerIds"), m_PinnedPeerIds);
+    settings.endGroup();
 }
 
 QString RustDeskApiManager::baseApiUrl() const
@@ -267,7 +285,11 @@ void RustDeskApiManager::resetSession(bool resetDirectory, const QString& reason
         m_DeviceGroups.clear();
         m_AccessiblePeers.clear();
         m_FilteredDirectoryPeers.clear();
+        m_PagedDirectoryPeers.clear();
+        m_DirectoryPage = 1;
+        m_DirectoryTotalPages = 1;
         m_OnlineStates.clear();
+        emit directoryPageChanged();
         emit directoryChanged();
     }
 
@@ -1287,6 +1309,7 @@ void RustDeskApiManager::setCurrentAbGuid(const QString& guid)
     if (m_CurrentAbGuid != guid) {
         m_CurrentAbGuid = guid;
         m_SelectedTagFilter.clear();
+        m_DirectoryPage = 1;
         emit filterChanged();
         rebuildFilteredDirectory();
     }
@@ -1297,6 +1320,7 @@ void RustDeskApiManager::setSelectedSourceFilter(const QString& filter)
     const QString clean = filter.isEmpty() ? QStringLiteral("all") : filter;
     if (m_SelectedSourceFilter != clean) {
         m_SelectedSourceFilter = clean;
+        m_DirectoryPage = 1;
         emit filterChanged();
         rebuildFilteredDirectory();
     }
@@ -1306,6 +1330,7 @@ void RustDeskApiManager::setSelectedTagFilter(const QString& tag)
 {
     if (m_SelectedTagFilter != tag) {
         m_SelectedTagFilter = tag;
+        m_DirectoryPage = 1;
         emit filterChanged();
         rebuildFilteredDirectory();
     }
@@ -1315,9 +1340,95 @@ void RustDeskApiManager::setSearchFilter(const QString& query)
 {
     if (m_SearchFilter != query) {
         m_SearchFilter = query;
+        m_DirectoryPage = 1;
         emit filterChanged();
         rebuildFilteredDirectory();
     }
+}
+
+int RustDeskApiManager::directoryPageSize() const
+{
+    return DIRECTORY_PAGE_SIZE;
+}
+
+void RustDeskApiManager::updatePagedDirectorySlice()
+{
+    const int total = m_FilteredDirectoryPeers.size();
+    const int totalPages = qMax(1, (total + DIRECTORY_PAGE_SIZE - 1) / DIRECTORY_PAGE_SIZE);
+    const int clampedPage = qBound(1, m_DirectoryPage, totalPages);
+    const bool pageMetaChanged = (m_DirectoryPage != clampedPage) || (m_DirectoryTotalPages != totalPages);
+
+    m_DirectoryPage = clampedPage;
+    m_DirectoryTotalPages = totalPages;
+
+    QVariantList slice;
+    const int start = (m_DirectoryPage - 1) * DIRECTORY_PAGE_SIZE;
+    const int end = qMin(total, start + DIRECTORY_PAGE_SIZE);
+    slice.reserve(qMax(0, end - start));
+    for (int i = start; i < end; ++i) {
+        slice.append(m_FilteredDirectoryPeers.at(i));
+    }
+    m_PagedDirectoryPeers = slice;
+
+    if (pageMetaChanged) {
+        emit directoryPageChanged();
+    } else {
+        // Keep page counter bindings fresh even if totalPages didn't change
+        emit directoryPageChanged();
+    }
+}
+
+void RustDeskApiManager::setDirectoryPage(int page)
+{
+    const int totalPages = qMax(1, (m_FilteredDirectoryPeers.size() + DIRECTORY_PAGE_SIZE - 1) / DIRECTORY_PAGE_SIZE);
+    const int target = qBound(1, page, totalPages);
+    if (m_DirectoryPage == target && m_DirectoryTotalPages == totalPages) {
+        return;
+    }
+    m_DirectoryPage = target;
+    updatePagedDirectorySlice();
+    emit directoryChanged();
+}
+
+void RustDeskApiManager::nextDirectoryPage()
+{
+    setDirectoryPage(m_DirectoryPage + 1);
+}
+
+void RustDeskApiManager::prevDirectoryPage()
+{
+    setDirectoryPage(m_DirectoryPage - 1);
+}
+
+void RustDeskApiManager::jumpToDirectoryPage(const QString& pageText)
+{
+    bool ok = false;
+    const int parsed = pageText.trimmed().toInt(&ok);
+    if (!ok) {
+        return;
+    }
+    setDirectoryPage(parsed);
+}
+
+bool RustDeskApiManager::isPeerPinned(const QString& peerId) const
+{
+    const QString clean = peerId.trimmed();
+    return !clean.isEmpty() && m_PinnedPeerIds.contains(clean);
+}
+
+void RustDeskApiManager::togglePinPeer(const QString& peerId)
+{
+    const QString clean = peerId.trimmed();
+    if (clean.isEmpty()) {
+        return;
+    }
+    if (m_PinnedPeerIds.contains(clean)) {
+        m_PinnedPeerIds.removeAll(clean);
+    } else {
+        m_PinnedPeerIds.append(clean);
+    }
+    savePinnedPeerIds();
+    rebuildFilteredDirectory();
 }
 
 QVariantMap RustDeskApiManager::profileByGuid(const QString& guid) const
@@ -1394,6 +1505,7 @@ void RustDeskApiManager::rebuildFilteredDirectory()
 
         const QString bestName = !alias.isEmpty() ? alias : (!hostname.isEmpty() ? hostname : id);
         m.insert(QStringLiteral("displayName"), bestName);
+        m.insert(QStringLiteral("pinned"), m_PinnedPeerIds.contains(id));
         if (m_OnlineStates.contains(id)) {
             m.insert(QStringLiteral("onlineKnown"), true);
             m.insert(QStringLiteral("online"), m_OnlineStates.value(id));
@@ -1404,7 +1516,14 @@ void RustDeskApiManager::rebuildFilteredDirectory()
         filtered.append(m);
     }
 
+    std::stable_sort(filtered.begin(), filtered.end(), [](const QVariant& a, const QVariant& b) {
+        const bool aPinned = a.toMap().value(QStringLiteral("pinned"), false).toBool();
+        const bool bPinned = b.toMap().value(QStringLiteral("pinned"), false).toBool();
+        return aPinned && !bPinned;
+    });
+
     m_FilteredDirectoryPeers = filtered;
+    updatePagedDirectorySlice();
     emit directoryChanged();
 }
 

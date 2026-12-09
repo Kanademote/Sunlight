@@ -729,7 +729,7 @@ FocusScope {
 
                         // 提示或空状态
                         Text {
-                            visible: RustDeskApiManager.directoryPeers.length === 0
+                            visible: RustDeskApiManager.directoryTotalCount === 0
                             width: parent.width
                             text: RustDeskApiManager.syncingDirectory
                                   ? qsTr("Synchronizing address book and accessible devices...")
@@ -742,14 +742,14 @@ FocusScope {
 
                         // 云端设备列表
                         Repeater {
-                            model: RustDeskApiManager.directoryPeers
+                            model: RustDeskApiManager.pagedDirectoryPeers
                             delegate: Rectangle {
                                 required property var modelData
                                 width: cloudDirCol.width
                                 implicitHeight: peerRowLayout.implicitHeight + Theme.spaceSm * 2
                                 color: Theme.ink
-                                border.width: 1
-                                border.color: Theme.line
+                                border.width: modelData.pinned ? 2 : 1
+                                border.color: modelData.pinned ? Theme.accent : Theme.line
 
                                 RowLayout {
                                     id: peerRowLayout
@@ -840,6 +840,30 @@ FocusScope {
                                         }
                                     }
 
+                                    Rectangle {
+                                        visible: modelData.pinned === true
+                                        implicitWidth: pinnedTagText.implicitWidth + 12
+                                        implicitHeight: pinnedTagText.implicitHeight + 6
+                                        color: Theme.accentSoft
+                                        border.width: 1
+                                        border.color: Theme.accent
+
+                                        Text {
+                                            id: pinnedTagText
+                                            anchors.centerIn: parent
+                                            text: qsTr("Pinned")
+                                            font.family: Theme.fontSans
+                                            font.pointSize: Theme.fontCaption
+                                            font.bold: true
+                                            color: Theme.accent
+                                        }
+                                    }
+
+                                    HardButton {
+                                        text: modelData.pinned === true ? qsTr("Unpin") : qsTr("Pin")
+                                        onClicked: RustDeskApiManager.togglePinPeer(String(modelData.id || ""))
+                                    }
+
                                     HardButton {
                                         visible: modelData.source === "ab" && modelData.readOnly !== true
                                         text: qsTr("Remove")
@@ -847,6 +871,92 @@ FocusScope {
                                                        String(modelData.abGuid || ""),
                                                        String(modelData.id || ""))
                                     }
+                                }
+                            }
+                        }
+
+                        // 分页控制栏
+                        RowLayout {
+                            id: cloudPaginationRow
+                            width: cloudDirCol.width
+                            spacing: Theme.spaceSm
+                            visible: RustDeskApiManager.directoryTotalCount > 0
+
+                            function visiblePageNumbers() {
+                                var total = RustDeskApiManager.directoryTotalPages
+                                var curr = RustDeskApiManager.directoryPage
+                                var start = Math.max(1, Math.min(curr - 2, total - 4))
+                                var end = Math.min(total, start + 4)
+                                var pages = []
+                                for (var p = start; p <= end; ++p) {
+                                    pages.push(p)
+                                }
+                                return pages
+                            }
+
+                            HardButton {
+                                text: qsTr("Prev")
+                                implicitWidth: 64
+                                enabled: RustDeskApiManager.directoryPage > 1
+                                onClicked: RustDeskApiManager.prevDirectoryPage()
+                            }
+
+                            Repeater {
+                                model: {
+                                    var _p = RustDeskApiManager.directoryPage
+                                    var _t = RustDeskApiManager.directoryTotalPages
+                                    return cloudPaginationRow.visiblePageNumbers()
+                                }
+                                delegate: HardButton {
+                                    required property int modelData
+                                    text: String(modelData)
+                                    implicitWidth: 36
+                                    primary: modelData === RustDeskApiManager.directoryPage
+                                    onClicked: RustDeskApiManager.setDirectoryPage(modelData)
+                                }
+                            }
+
+                            HardButton {
+                                text: qsTr("Next")
+                                implicitWidth: 64
+                                enabled: RustDeskApiManager.directoryPage < RustDeskApiManager.directoryTotalPages
+                                onClicked: RustDeskApiManager.nextDirectoryPage()
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: qsTr("Page %1 / %2 (%3)")
+                                          .arg(RustDeskApiManager.directoryPage)
+                                          .arg(RustDeskApiManager.directoryTotalPages)
+                                          .arg(RustDeskApiManager.directoryTotalCount)
+                                font.family: Theme.fontSans
+                                font.pointSize: Theme.fontCaption
+                                color: Theme.textDim
+                                elide: Text.ElideRight
+                            }
+
+                            HardTextField {
+                                id: pageJumpField
+                                implicitWidth: 68
+                                placeholderText: qsTr("Page")
+                                inputMethodHints: Qt.ImhDigitsOnly
+                                validator: IntValidator {
+                                    bottom: 1
+                                    top: Math.max(1, RustDeskApiManager.directoryTotalPages)
+                                }
+                                onAccepted: {
+                                    RustDeskApiManager.jumpToDirectoryPage(text)
+                                    text = ""
+                                }
+                            }
+
+                            HardButton {
+                                text: qsTr("Go")
+                                implicitWidth: 56
+                                enabled: pageJumpField.text.trim().length > 0
+                                onClicked: {
+                                    RustDeskApiManager.jumpToDirectoryPage(pageJumpField.text)
+                                    pageJumpField.text = ""
                                 }
                             }
                         }

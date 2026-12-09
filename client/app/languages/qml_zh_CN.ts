@@ -673,6 +673,38 @@
             <source>Fixed FEC percentage</source>
             <translation>固定 FEC 比例</translation>
         </message>
+        <message>
+            <source>Quality Preset</source>
+            <translation>画质档位</translation>
+        </message>
+        <message>
+            <source>Choose a balanced remote streaming profile (UU-Remote style). Matching your local display resolution eliminates blurry downscaling.</source>
+            <translation>一键应用仿 UU 远程的画质预设组合；匹配本机显示器物理分辨率可避免下采样导致的画面发糊。</translation>
+        </message>
+        <message>
+            <source>Smooth (720p60 · 6 Mbps)</source>
+            <translation>流畅（720p60 · 6 Mbps）</translation>
+        </message>
+        <message>
+            <source>HD (1080p60 · 12 Mbps)</source>
+            <translation>高清（1080p60 · 12 Mbps）</translation>
+        </message>
+        <message>
+            <source>Ultra HD (2K · 25 Mbps)</source>
+            <translation>超清（2K · 25 Mbps）</translation>
+        </message>
+        <message>
+            <source>Original (Native · 45 Mbps)</source>
+            <translation>原画（原生分辨率 · 45 Mbps）</translation>
+        </message>
+        <message>
+            <source>Sharp Text (4:4:4 · 20 Mbps)</source>
+            <translation>锐利文字（4:4:4 · 20 Mbps）</translation>
+        </message>
+        <message>
+            <source>Match Display</source>
+            <translation>匹配屏幕</translation>
+        </message>
     </context>
     <context>
         <name>CliPair</name>
@@ -2116,6 +2148,34 @@
             <source>Disabled by default. When enabled, Sunlight performs one automatic LAN scan when opened; otherwise use the manual 'Scan LAN' button.</source>
             <translation>默认关闭以保持静默与低功耗。开启后每次打开主界面自动搜索一次局域网（约 6 秒）；关闭时可通过「扫描局域网」按钮手动触发。</translation>
         </message>
+        <message>
+            <source>Mouse mode</source>
+            <translation>鼠标模式</translation>
+        </message>
+        <message>
+            <source>Smart mouse works on desktop without double cursors and locks into 3D games when the cursor hides (Ctrl+Alt+Shift+G to manual lock). Host mouse sends raw deltas for 3D games. Client mouse renders a responsive local pointer.</source>
+            <translation>智能鼠标在桌面无双光标且当游戏隐藏光标时自动锁定视角（可用 Ctrl+Alt+Shift+G 手动锁定/解锁）；被控端鼠标（游戏）发送相对位移适合 3D 视角；主控端鼠标在本地渲染零延迟光标。</translation>
+        </message>
+        <message>
+            <source>You can cycle mouse modes while streaming using Ctrl+Alt+Shift+M.</source>
+            <translation>串流期间可随时按 Ctrl+Alt+Shift+M 轮换鼠标模式。</translation>
+        </message>
+        <message>
+            <source>Smart mouse (Recommended)</source>
+            <translation>智能鼠标（推荐）</translation>
+        </message>
+        <message>
+            <source>Host mouse (Game / Relative)</source>
+            <translation>被控端鼠标（游戏视角）</translation>
+        </message>
+        <message>
+            <source>Client mouse (Local cursor)</source>
+            <translation>主控端鼠标（本地光标）</translation>
+        </message>
+        <message>
+            <source>Host mouse (Absolute video)</source>
+            <translation>被控端绝对鼠标（远程光标）</translation>
+        </message>
     </context>
     <context>
         <name>NvHTTP</name>
@@ -2321,6 +2381,138 @@
         <message>
             <source>Mouse</source>
             <translation>鼠标</translation>
+        </message>
+        <message>
+            <source>Smooth</source>
+            <translation>流畅</translation>
+        </message>
+        <message>
+            <source>HD</source>
+            <translation>高清</translation>
+        </message>
+        <message>
+            <source>Ultra HD</source>
+            <translation>超清</translation>
+        </message>
+        <message>
+            <source>Original</source>
+            <translation>原画</translation>
+        </message>
+        <message>
+            <source>Sharp 4:4:4</source>
+            <translation>锐利 4:4:4</translation>
+        </message>
+        <message>
+            <source>Custom</source>
+            <translation>自定义</translation>
+        </message>
+        <message>
+            <source>Smart (Game)</source>
+            <translation>智能(游戏锁)</translation>
+        </message>
+        <message>
+            <source>Smart</source>
+            <translation>智能</translation>
+        </message>
+        <message>
+            <source>Host (Game)</source>
+            <translation>被控端(游戏)</translation>
+        </message>
+        <message>
+            <source>Client</source>
+            <translation>主控端</translation>
+        </message>
+        <message>
+            <source>Host (Abs)</source>
+            <translation>被控端(绝对)</translation>
+        </message>
+        <message>
+            <source>Quality Preset</source>
+            <translation>画质档位</translation>
+        </message>
+        <message>
+            <source>Resolution</source>
+            <translation>分辨率</translation>
+        </message>
+        <message>
+            <source>Frame Rate</source>
+            <translation>画面帧率</translation>
+        </message>
+        <message>
+            <source>Stream Settings</source>
+            <translation>串流设置</translation>
+        </message>
+        <message>
+            <source>Reconnect Stream</source>
+            <translation>重连串流</translation>
+        </message>
+        <message>
+            <source>Quit Sunlight</source>
+            <translation>退出 Sunlight</translation>
+        </message>
+        <message>
+            <source>Smart mouse (Recommended)</source>
+            <translation>智能鼠标（推荐）</translation>
+        </message>
+        <message>
+            <source>Host mouse (Game / Relative)</source>
+            <translation>被控端鼠标（游戏视角）</translation>
+        </message>
+        <message>
+            <source>Client mouse (Local cursor)</source>
+            <translation>主控端鼠标（本地光标）</translation>
+        </message>
+        <message>
+            <source>Game view lock (Smart)</source>
+            <translation>智能游戏视角锁定</translation>
+        </message>
+        <message>
+            <source>Reverse scroll direction</source>
+            <translation>反转滚轮方向</translation>
+        </message>
+        <message>
+            <source>Smooth (720p60 · 6M)</source>
+            <translation>流畅（720p60 · 6M）</translation>
+        </message>
+        <message>
+            <source>HD (1080p60 · 12M)</source>
+            <translation>高清（1080p60 · 12M）</translation>
+        </message>
+        <message>
+            <source>Ultra HD (2K · 25M)</source>
+            <translation>超清（2K · 25M）</translation>
+        </message>
+        <message>
+            <source>Original (Native · 45M)</source>
+            <translation>原画（原生 · 45M）</translation>
+        </message>
+        <message>
+            <source>Sharp Text (4:4:4 · 20M)</source>
+            <translation>锐利文字（4:4:4 · 20M）</translation>
+        </message>
+        <message>
+            <source>Match Display (%1x%2)</source>
+            <translation>匹配屏幕（%1x%2）</translation>
+        </message>
+        <message>
+            <source>YUV 4:4:4 Sharp Text</source>
+            <translation>YUV 4:4:4 无损色度</translation>
+        </message>
+        <message>
+            <source>AI Video Enhancement</source>
+            <translation>AI 视频增强</translation>
+        </message>
+        <message>
+            <source>V-Sync</source>
+            <translation>垂直同步（V-Sync）</translation>
+        </message>
+        <message>
+            <source>Mute Stream Audio</source>
+            <translation>静音串流音频</translation>
+        </message>
+        <message>
+            <source>Capture System Keys</source>
+            <translation>捕获系统快捷键</translation>
         </message>
     </context>
     <context>
@@ -2700,6 +2892,38 @@
         <message>
             <source>Tag Name</source>
             <translation>标签名称</translation>
+        </message>
+        <message>
+            <source>Pinned</source>
+            <translation>已置顶</translation>
+        </message>
+        <message>
+            <source>Unpin</source>
+            <translation>取消置顶</translation>
+        </message>
+        <message>
+            <source>Pin</source>
+            <translation>置顶</translation>
+        </message>
+        <message>
+            <source>Prev</source>
+            <translation>上一页</translation>
+        </message>
+        <message>
+            <source>Next</source>
+            <translation>下一页</translation>
+        </message>
+        <message>
+            <source>Page %1 / %2 (%3)</source>
+            <translation>第 %1 / %2 页（共 %3 台）</translation>
+        </message>
+        <message>
+            <source>Page</source>
+            <translation>页码</translation>
+        </message>
+        <message>
+            <source>Go</source>
+            <translation>跳转</translation>
         </message>
     </context>
     <context>
@@ -3621,6 +3845,78 @@
         <message>
             <source>Absolute mouse mode may cause problems in games.</source>
             <translation>绝对鼠标模式可能导致部分游戏出现问题。</translation>
+        </message>
+        <message>
+            <source>Failed to apply stream settings.</source>
+            <translation>应用串流设置失败。</translation>
+        </message>
+        <message>
+            <source>Enabling YUV 4:4:4 crisp text mode...</source>
+            <translation>正在开启 YUV 4:4:4 锐利文字模式……</translation>
+        </message>
+        <message>
+            <source>Switching back to YUV 4:2:0...</source>
+            <translation>正在切回 YUV 4:2:0 标准色彩……</translation>
+        </message>
+        <message>
+            <source>AI Video Enhancement: On</source>
+            <translation>AI 视频增强：已开启</translation>
+        </message>
+        <message>
+            <source>AI Video Enhancement: Off</source>
+            <translation>AI 视频增强：已关闭</translation>
+        </message>
+        <message>
+            <source>V-Sync: On</source>
+            <translation>垂直同步：已开启</translation>
+        </message>
+        <message>
+            <source>V-Sync: Off</source>
+            <translation>垂直同步：已关闭</translation>
+        </message>
+        <message>
+            <source>Stream Audio: Muted</source>
+            <translation>串流音频：已静音</translation>
+        </message>
+        <message>
+            <source>Stream Audio: Unmuted</source>
+            <translation>串流音频：已恢复</translation>
+        </message>
+        <message>
+            <source>Reverse Mouse Scroll: On</source>
+            <translation>反转滚轮方向：已开启</translation>
+        </message>
+        <message>
+            <source>Reverse Mouse Scroll: Off</source>
+            <translation>反转滚轮方向：已关闭</translation>
+        </message>
+        <message>
+            <source>Capture System Keys: On</source>
+            <translation>捕获系统快捷键：已开启</translation>
+        </message>
+        <message>
+            <source>Capture System Keys: Off</source>
+            <translation>捕获系统快捷键：已关闭</translation>
+        </message>
+        <message>
+            <source>Reconnecting stream...</source>
+            <translation>正在重连串流……</translation>
+        </message>
+        <message>
+            <source>Applying bitrate (%1)...</source>
+            <translation>正在应用码率（%1）……</translation>
+        </message>
+        <message>
+            <source>Applying quality preset (%1x%2 @ %3 FPS)...</source>
+            <translation>正在应用画质档位（%1x%2 @ %3 FPS）……</translation>
+        </message>
+        <message>
+            <source>Switching resolution to %1x%2...</source>
+            <translation>正在切换分辨率至 %1x%2……</translation>
+        </message>
+        <message>
+            <source>Switching frame rate to %1 FPS...</source>
+            <translation>正在切换帧率至 %1 FPS……</translation>
         </message>
     </context>
     <context>
@@ -4601,6 +4897,30 @@
             <source>Press Ctrl+Alt+Shift+O to open the overlay menu.</source>
             <translation>按 Ctrl+Alt+Shift+O 打开悬浮菜单。</translation>
         </message>
+        <message>
+            <source>Smart mouse (Game Lock)</source>
+            <translation>智能鼠标（游戏锁定）</translation>
+        </message>
+        <message>
+            <source>Smart mouse (Desktop)</source>
+            <translation>智能鼠标（桌面定位）</translation>
+        </message>
+        <message>
+            <source>Host mouse (Game)</source>
+            <translation>被控端鼠标（游戏）</translation>
+        </message>
+        <message>
+            <source>Client mouse (Local)</source>
+            <translation>主控端鼠标（本地）</translation>
+        </message>
+        <message>
+            <source>Host mouse (Absolute)</source>
+            <translation>被控端绝对鼠标</translation>
+        </message>
+        <message>
+            <source>Switch to Client mouse mode to display a local cursor.</source>
+            <translation>请先切换至“主控端鼠标（本地光标）”模式再显示本地指针。</translation>
+        </message>
     </context>
     <context>
         <name>HostDashboardView</name>
@@ -5082,6 +5402,26 @@
         <message>
             <source>Apply &amp; Restart</source>
             <translation>应用并重启主机</translation>
+        </message>
+        <message>
+            <source>Host Encoding Quality</source>
+            <translation>主机编码画质</translation>
+        </message>
+        <message>
+            <source>Controls NVENC sharpness, Spatial AQ, two-pass analysis, and FEC overhead. Click 'Apply &amp; Restart' above after changing.</source>
+            <translation>控制被控端 NVENC 锐度、空间自适应量化（Spatial AQ）、双遍编码与 FEC 冗余开销。更改后请点击上方“应用并重启”。</translation>
+        </message>
+        <message>
+            <source>Low Latency (P1)</source>
+            <translation>极速低延迟（P1）</translation>
+        </message>
+        <message>
+            <source>Balanced HD (P4 + Spatial AQ)</source>
+            <translation>均衡高清（P4 + 空间 AQ）</translation>
+        </message>
+        <message>
+            <source>Ultra Sharp (P6 + Full Two-Pass)</source>
+            <translation>极致锐利（P6 + 完整双遍分析）</translation>
         </message>
     </context>
     <context>

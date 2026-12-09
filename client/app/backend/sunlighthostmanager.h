@@ -23,6 +23,7 @@ class SunlightHostManager : public QObject
     Q_PROPERTY(QString hostDisplayName READ hostDisplayName WRITE setHostDisplayName NOTIFY configChanged)
     Q_PROPERTY(QString hostEncoder READ hostEncoder WRITE setHostEncoder NOTIFY configChanged)
     Q_PROPERTY(QString hostCaptureMethod READ hostCaptureMethod WRITE setHostCaptureMethod NOTIFY configChanged)
+    Q_PROPERTY(QString hostQualityPreset READ hostQualityPreset WRITE setHostQualityPreset NOTIFY configChanged)
     Q_PROPERTY(bool autoStartHost READ autoStartHost WRITE setAutoStartHost NOTIFY configChanged)
     Q_PROPERTY(QVariantList pendingPairings READ pendingPairings NOTIFY statusChanged)
     Q_PROPERTY(QVariantList pairedClients READ pairedClients NOTIFY statusChanged)
@@ -58,6 +59,9 @@ public:
 
     QString hostCaptureMethod() const;
     void setHostCaptureMethod(const QString& method);
+
+    QString hostQualityPreset() const;
+    void setHostQualityPreset(const QString& preset);
 
     bool autoStartHost() const;
     void setAutoStartHost(bool enabled);
@@ -119,6 +123,7 @@ private:
     QString m_HostDisplayName;
     QString m_HostEncoder;
     QString m_HostCaptureMethod;
+    QString m_HostQualityPreset = QStringLiteral("balanced");
     bool m_AutoStart = false;
     bool m_UseSystemService = false;
     bool m_ServiceInstalled = false;

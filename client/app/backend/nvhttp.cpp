@@ -448,6 +448,11 @@ NvHTTP::getDisplays()
                                                    REQUEST_TIMEOUT_MS,
                                                    NvLogLevel::NVLL_VERBOSE);
 
+        if (response.trimmed().startsWith(QLatin1Char('<'))) {
+            qDebug() << "Host does not support JSON displays endpoint (XML response)";
+            return displays;
+        }
+
         QJsonParseError parseError;
         QJsonDocument doc = QJsonDocument::fromJson(response.toUtf8(), &parseError);
         if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
@@ -715,7 +720,7 @@ NvHTTP::openConnection(QUrl baseUrl,
         }
     }
 
-    qInfo() << "clientname:" << clientname;
+    qDebug() << "clientname:" << clientname;
 
     // Use a placeholder UID for GFE allow them to quit games for each other.
     url.setQuery("uniqueid=" + (m_UseTrueUid ? IdentityManager::get()->getUniqueId() : "0123456789ABCDEF") +
@@ -835,6 +840,11 @@ NvHTTP::openJsonConnectionToObject(QUrl baseUrl,
     QNetworkReply* reply = openJsonConnection(baseUrl, command, body, post, timeoutMs, logLevel);
     QByteArray response = reply->readAll();
     delete reply;
+
+    if (response.trimmed().startsWith('<')) {
+        qDebug() << command << "returned non-JSON XML response";
+        throw GfeHttpResponseException(404, "Endpoint returned non-JSON response");
+    }
 
     QJsonParseError parseError;
     QJsonDocument document = QJsonDocument::fromJson(response, &parseError);

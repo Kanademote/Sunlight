@@ -1,5 +1,6 @@
 #include "session.h"
 #include "videocallbacks.h"
+#include "video/videoenhancement.h"
 #include "clipboardhelperclient.h"
 #include "filemappingclient.h"
 #include "filemappingux.h"
@@ -2104,6 +2105,7 @@ bool Session::validateLaunch(SDL_Window* testWindow)
     }
 
     if (StreamingPreferences::isAbsoluteMouseMode(m_Preferences->mouseMode) &&
+        m_Preferences->mouseMode != StreamingPreferences::MM_SMART &&
         !m_App.isAppCollectorGame) {
         emitLaunchWarning(tr("Absolute mouse mode may cause problems in games."));
     }
@@ -2872,6 +2874,137 @@ void Session::syncWaylandSdlWindowState()
 }
 #endif
 
+OverlayMenuPanel::StreamSettingsSnapshot Session::buildOverlaySettingsSnapshot() const
+{
+    OverlayMenuPanel::StreamSettingsSnapshot snap;
+    snap.width = m_Preferences->width;
+    snap.height = m_Preferences->height;
+    snap.fps = m_Preferences->fps;
+    snap.bitrateKbps = m_Preferences->bitrateKbps;
+
+    if (m_Window != nullptr) {
+        SDL_DisplayMode dm = {};
+        if (SDL_GetDesktopDisplayMode(SDL_GetWindowDisplayIndex(m_Window), &dm) == 0 && dm.w > 0 && dm.h > 0) {
+            snap.nativeWidth = dm.w;
+            snap.nativeHeight = dm.h;
+        }
+    }
+
+    snap.qualityPreset = static_cast<int>(m_Preferences->qualityPreset);
+    snap.mouseMode = m_InputHandler ? static_cast<int>(m_InputHandler->getMouseMode())
+                                    : static_cast<int>(m_Preferences->mouseMode);
+    snap.smartRelativeLocked = m_InputHandler && m_InputHandler->isSmartRelativeLocked();
+    snap.enableYUV444 = m_Preferences->enableYUV444;
+    snap.enableVideoEnhancement = m_Preferences->videoEnhancement;
+    VideoEnhancement& enhancement = VideoEnhancement::getInstance();
+    snap.videoEnhancementCapable =
+        enhancement.isUIvisible() &&
+        (enhancement.isVSRcapable() || enhancement.isHDRcapable()) &&
+        m_Preferences->videoDecoderSelection != StreamingPreferences::VDS_FORCE_SOFTWARE;
+    snap.enableVsync = m_Preferences->enableVsync;
+    snap.statsOverlayEnabled = m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug);
+    snap.audioMuted = m_UserAudioMuted;
+    snap.reverseScrollDirection = m_Preferences->reverseScrollDirection;
+    snap.captureSysKeys = (m_Preferences->captureSysKeysMode != StreamingPreferences::CSK_OFF);
+    snap.isFullscreen = m_IsFullScreen;
+    snap.microphoneEnabled = (m_MicStream != nullptr);
+    snap.gamepadMouseEnabled = m_InputHandler && m_InputHandler->isMouseEmulationActive();
+    snap.menuPlacement = menuPlacementActionForPreference(m_Preferences->overlayMenuPosition);
+    snap.supportsSunshineCursorShortcut = supportsSunshineCursorShortcut();
+    snap.inputCaptured = m_WasCapturedBeforeMenu;
+    return snap;
+}
+
+void Session::rebuildSupportedVideoFormatsFromPrefs()
+{
+    SupportedVideoFormatList formats;
+    formats.append(VIDEO_FORMAT_AV1_HIGH10_444);
+    formats.append(VIDEO_FORMAT_AV1_MAIN10);
+    formats.append(VIDEO_FORMAT_H265_REXT10_444);
+    formats.append(VIDEO_FORMAT_H265_MAIN10);
+    formats.append(VIDEO_FORMAT_AV1_HIGH8_444);
+    formats.append(VIDEO_FORMAT_AV1_MAIN8);
+    formats.append(VIDEO_FORMAT_H265_REXT8_444);
+    formats.append(VIDEO_FORMAT_H265);
+    formats.append(VIDEO_FORMAT_H264_HIGH8_444);
+    formats.append(VIDEO_FORMAT_H264);
+
+    switch (m_Preferences->videoCodecConfig) {
+    case StreamingPreferences::VCC_FORCE_H264:
+        formats.removeByMask(~VIDEO_FORMAT_MASK_H264);
+        break;
+    case StreamingPreferences::VCC_FORCE_HEVC:
+        formats.removeByMask(~VIDEO_FORMAT_MASK_H265);
+        break;
+    case StreamingPreferences::VCC_FORCE_AV1:
+        formats.removeByMask(~VIDEO_FORMAT_MASK_AV1);
+        break;
+    case StreamingPreferences::VCC_AUTO:
+    default:
+        break;
+    }
+
+    if (!m_Preferences->enableHdr) {
+        formats.removeByMask(VIDEO_FORMAT_MASK_10BIT);
+    }
+
+    if (!m_Preferences->enableYUV444 ||
+        !(m_Computer->serverCodecModeSupport & SCM_MASK_YUV444)) {
+        formats.removeByMask(VIDEO_FORMAT_MASK_YUV444);
+    }
+
+    const int serverMask = formats.maskByServerCodecModes(m_Computer->serverCodecModeSupport);
+    if (serverMask != 0) {
+        formats.removeByMask(~serverMask);
+    }
+
+    if (formats.isEmpty()) {
+        formats.append(VIDEO_FORMAT_H264);
+    }
+
+    m_SupportedVideoFormats = formats;
+    m_StreamConfig.supportedVideoFormats = m_SupportedVideoFormats.front();
+}
+
+void Session::requestStreamReconfigure(const QString& reason)
+{
+    {
+        QMutexLocker locker(&m_ReconfigureMutex);
+        m_PendingReconfigureReason = reason;
+    }
+    m_PendingStreamReconfigure.store(true, std::memory_order_release);
+}
+
+void Session::reconfigureStream()
+{
+    QString reason;
+    {
+        QMutexLocker locker(&m_ReconfigureMutex);
+        reason = m_PendingReconfigureReason;
+        m_PendingReconfigureReason.clear();
+    }
+
+    hideQtOverlayMenu();
+
+    m_StreamConfig.width = m_Preferences->width;
+    m_StreamConfig.height = m_Preferences->height;
+    m_StreamConfig.fps = m_Preferences->fps;
+    m_StreamConfig.bitrate = m_Preferences->bitrateKbps;
+    rebuildSupportedVideoFormatsFromPrefs();
+
+    if (m_InputHandler != nullptr) {
+        m_InputHandler->updateStreamDimensions(m_StreamConfig.width, m_StreamConfig.height);
+    }
+
+    if (!reason.isEmpty()) {
+        showStreamingToast(reason, 2500);
+    }
+
+    if (!tryReconnect() && !m_ShouldExit) {
+        showStreamingToast(tr("Failed to apply stream settings."), 3000);
+    }
+}
+
 void Session::showQtOverlayMenu(std::optional<QPoint> pointerGlobalPosition,
                                 bool closeWhenPointerOutside)
 {
@@ -2919,17 +3052,9 @@ void Session::showQtOverlayMenu(std::optional<QPoint> pointerGlobalPosition,
     }
 
     // Update dynamic state before showing
-    m_MenuPanel->updateMicrophoneState(m_MicStream != nullptr);
-    m_MenuPanel->updateBitrateState(m_Preferences->bitrateKbps);
-    m_MenuPanel->updateGamepadMouseState(m_InputHandler->isMouseEmulationActive());
-    m_MenuPanel->updateMenuPositionState(
-            menuPlacementActionForPreference(m_Preferences->overlayMenuPosition));
+    m_MenuPanel->updateStreamSettings(buildOverlaySettingsSnapshot());
     updateFileMappingMenuState();
     updateRemoteUsbMenuState();
-    const auto mouseMode = m_InputHandler->getMouseMode();
-    m_MenuPanel->updateMouseState(mouseMode != StreamingPreferences::MM_RELATIVE,
-                                  mouseMode == StreamingPreferences::MM_ABSOLUTE_LOCAL,
-                                  supportsSunshineCursorShortcut(), m_WasCapturedBeforeMenu);
 
     // Show menu based on user preference
     switch (m_Preferences->overlayMenuPosition) {
@@ -3076,6 +3201,10 @@ void Session::dispatchQtMenuAction(OverlayMenuPanel::MenuAction action)
         (action == OverlayMenuPanel::MenuAction::ToggleMouseMode ||
          action == OverlayMenuPanel::MenuAction::ToggleCursorHide ||
          action == OverlayMenuPanel::MenuAction::ToggleHostCursor ||
+         action == OverlayMenuPanel::MenuAction::SetMouseModeSmart ||
+         action == OverlayMenuPanel::MenuAction::SetMouseModeHost ||
+         action == OverlayMenuPanel::MenuAction::SetMouseModeClient ||
+         action == OverlayMenuPanel::MenuAction::ToggleSmartGameLock ||
          action == OverlayMenuPanel::MenuAction::UngrabInput)) {
         return;
     }
@@ -3110,6 +3239,98 @@ void Session::dispatchQtMenuAction(OverlayMenuPanel::MenuAction action)
         break;
     case OverlayMenuPanel::MenuAction::ToggleHostCursor:
         m_InputHandler->requestHostCursorToggle();
+        return;
+    case OverlayMenuPanel::MenuAction::SetMouseModeSmart:
+        if (m_InputHandler) {
+            m_InputHandler->setMouseMode(StreamingPreferences::MM_SMART);
+        }
+        return;
+    case OverlayMenuPanel::MenuAction::SetMouseModeHost:
+        if (m_InputHandler) {
+            m_InputHandler->setMouseMode(StreamingPreferences::MM_RELATIVE);
+        }
+        return;
+    case OverlayMenuPanel::MenuAction::SetMouseModeClient:
+        if (m_InputHandler) {
+            m_InputHandler->setMouseMode(StreamingPreferences::MM_ABSOLUTE_LOCAL);
+        }
+        return;
+    case OverlayMenuPanel::MenuAction::ToggleSmartGameLock:
+        if (m_InputHandler) {
+            m_InputHandler->toggleSmartRelativeLock();
+        }
+        if (m_MenuPanel) {
+            m_MenuPanel->updateStreamSettings(buildOverlaySettingsSnapshot());
+        }
+        return;
+    case OverlayMenuPanel::MenuAction::ToggleYUV444:
+        m_Preferences->enableYUV444 = !m_Preferences->enableYUV444;
+        m_Preferences->qualityPreset = StreamingPreferences::QP_CUSTOM;
+        m_Preferences->save();
+        requestStreamReconfigure(
+            m_Preferences->enableYUV444
+                ? tr("Enabling YUV 4:4:4 crisp text mode...")
+                : tr("Switching back to YUV 4:2:0..."));
+        return;
+    case OverlayMenuPanel::MenuAction::ToggleVideoEnhancement: {
+        m_Preferences->videoEnhancement = !m_Preferences->videoEnhancement;
+        m_Preferences->save();
+        SDL_Event resetEvent = {};
+        resetEvent.type = SDL_RENDER_DEVICE_RESET;
+        pushEventOrWarn(resetEvent);
+        showStreamingToast(
+            m_Preferences->videoEnhancement
+                ? tr("AI Video Enhancement: On")
+                : tr("AI Video Enhancement: Off"),
+            2000);
+        return;
+    }
+    case OverlayMenuPanel::MenuAction::ToggleVsync: {
+        m_Preferences->enableVsync = !m_Preferences->enableVsync;
+        m_Preferences->save();
+        SDL_Event resetEvent = {};
+        resetEvent.type = SDL_RENDER_DEVICE_RESET;
+        pushEventOrWarn(resetEvent);
+        showStreamingToast(
+            m_Preferences->enableVsync ? tr("V-Sync: On") : tr("V-Sync: Off"),
+            2000);
+        return;
+    }
+    case OverlayMenuPanel::MenuAction::ToggleAudioMute:
+        m_UserAudioMuted = !m_UserAudioMuted;
+        showStreamingToast(
+            m_UserAudioMuted ? tr("Stream Audio: Muted") : tr("Stream Audio: Unmuted"),
+            2000);
+        return;
+    case OverlayMenuPanel::MenuAction::ToggleReverseScroll:
+        m_Preferences->reverseScrollDirection = !m_Preferences->reverseScrollDirection;
+        m_Preferences->save();
+        if (m_InputHandler) {
+            m_InputHandler->setReverseScrollDirection(m_Preferences->reverseScrollDirection);
+        }
+        showStreamingToast(
+            m_Preferences->reverseScrollDirection
+                ? tr("Reverse Mouse Scroll: On")
+                : tr("Reverse Mouse Scroll: Off"),
+            2000);
+        return;
+    case OverlayMenuPanel::MenuAction::ToggleCaptureSysKeys:
+        m_Preferences->captureSysKeysMode =
+            (m_Preferences->captureSysKeysMode == StreamingPreferences::CSK_OFF)
+                ? StreamingPreferences::CSK_ALWAYS
+                : StreamingPreferences::CSK_OFF;
+        m_Preferences->save();
+        if (m_InputHandler) {
+            m_InputHandler->setCaptureSystemKeysMode(m_Preferences->captureSysKeysMode);
+        }
+        showStreamingToast(
+            m_Preferences->captureSysKeysMode != StreamingPreferences::CSK_OFF
+                ? tr("Capture System Keys: On")
+                : tr("Capture System Keys: Off"),
+            2000);
+        return;
+    case OverlayMenuPanel::MenuAction::ReconnectStream:
+        requestStreamReconfigure(tr("Reconnecting stream..."));
         return;
     case OverlayMenuPanel::MenuAction::ToggleMinimize:
         combo = SdlInputHandler::KeyComboToggleMinimize;
@@ -3469,7 +3690,14 @@ void Session::startRuntimeBitrateWorker()
                         "Runtime bitrate change to %d kbps: %s",
                         *bitrateToApply,
                         response.toUtf8().constData());
-            appliedBitrate->store(*bitrateToApply);
+            const bool unsupported404 =
+                response.contains(QStringLiteral("status_code=\"404\"")) ||
+                response.contains(QStringLiteral("status_code='404'"));
+            if (unsupported404) {
+                appliedBitrate->store(-2);
+            } else {
+                appliedBitrate->store(*bitrateToApply);
+            }
         }
         catch (const GfeHttpResponseException& e) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
@@ -3492,6 +3720,10 @@ void Session::startRuntimeBitrateWorker()
             m_AbrCurrentBitrateKbps->store(applied);
             showStreamingToast(tr("Bitrate: %1").arg(
                     OverlayMenuPanel::formatBitrateKbps(applied)));
+        } else if (applied == -2) {
+            requestStreamReconfigure(
+                tr("Applying bitrate (%1)...")
+                    .arg(OverlayMenuPanel::formatBitrateKbps(m_Preferences->bitrateKbps)));
         }
         // Commits that landed mid-flight are still pending; apply the
         // newest one before going idle.
@@ -5245,10 +5477,41 @@ void Session::exec()
         // Manual adjustment takes over from the settings page auto-recompute.
         m_Preferences->autoAdjustBitrate = false;
         m_Preferences->bitrateKbps = bitrateKbps;
+        m_Preferences->qualityPreset = StreamingPreferences::QP_CUSTOM;
         m_Preferences->save();
-        // Applied asynchronously; the toast confirms the value the host
-        // actually accepted (see startRuntimeBitrateWorker()).
+        // Applied asynchronously; falls back to hot stream reconnect if host /bitrate returns 404.
         requestRuntimeBitrateChange(bitrateKbps);
+    });
+    m_MenuPanel->setQualityPresetCallback([this](int preset) {
+        SDL_DisplayMode dm = {};
+        int nw = 0;
+        int nh = 0;
+        int nfps = 60;
+        if (m_Window && SDL_GetDesktopDisplayMode(SDL_GetWindowDisplayIndex(m_Window), &dm) == 0) {
+            nw = dm.w;
+            nh = dm.h;
+            nfps = dm.refresh_rate > 0 ? dm.refresh_rate : 60;
+        }
+        m_Preferences->applyQualityPreset(
+            static_cast<StreamingPreferences::QualityPreset>(preset), nw, nh, nfps);
+        requestStreamReconfigure(
+            tr("Applying quality preset (%1x%2 @ %3 FPS)...")
+                .arg(m_Preferences->width)
+                .arg(m_Preferences->height)
+                .arg(m_Preferences->fps));
+    });
+    m_MenuPanel->setResolutionCallback([this](int w, int h) {
+        m_Preferences->width = w;
+        m_Preferences->height = h;
+        m_Preferences->qualityPreset = StreamingPreferences::QP_CUSTOM;
+        m_Preferences->save();
+        requestStreamReconfigure(tr("Switching resolution to %1x%2...").arg(w).arg(h));
+    });
+    m_MenuPanel->setFpsCallback([this](int fps) {
+        m_Preferences->fps = fps;
+        m_Preferences->qualityPreset = StreamingPreferences::QP_CUSTOM;
+        m_Preferences->save();
+        requestStreamReconfigure(tr("Switching frame rate to %1 FPS...").arg(fps));
     });
     updateRemoteUsbMenuState();
     m_MenuPanel->setCloseCallback([this]() {
@@ -6123,6 +6386,10 @@ void Session::exec()
             if (m_MenuPanel) {
                 m_MenuPanel->updateMicrophoneState(m_MicStream != nullptr);
             }
+        }
+
+        if (m_PendingStreamReconfigure.exchange(false, std::memory_order_acq_rel)) {
+            reconfigureStream();
         }
     }
 

@@ -65,6 +65,21 @@ public:
         ToggleMicrophone,
         // Gamepad mouse emulation
         ToggleGamepadMouse,
+        // UU-Remote style streaming & mouse controls
+        SetQualityPreset,
+        SetResolution,
+        SetFps,
+        SetMouseModeSmart,
+        SetMouseModeHost,
+        SetMouseModeClient,
+        ToggleSmartGameLock,
+        ToggleYUV444,
+        ToggleVideoEnhancement,
+        ToggleVsync,
+        ToggleAudioMute,
+        ToggleReverseScroll,
+        ToggleCaptureSysKeys,
+        ReconnectStream,
         // Set bitrate to the kbps value carried in MenuItem::payload.
         // Handled inside the panel (slider row + presets); never dispatched.
         SetBitrate,
@@ -106,6 +121,32 @@ public:
         bool supported = true;
     };
 
+    struct StreamSettingsSnapshot {
+        int width = 1920;
+        int height = 1080;
+        int fps = 60;
+        int bitrateKbps = 12000;
+        int nativeWidth = 1920;
+        int nativeHeight = 1080;
+        int qualityPreset = 5; // StreamingPreferences::QP_CUSTOM
+        int mouseMode = 3;     // StreamingPreferences::MM_SMART
+        bool smartRelativeLocked = false;
+        bool enableYUV444 = false;
+        bool enableVideoEnhancement = false;
+        bool videoEnhancementCapable = false;
+        bool enableVsync = true;
+        bool statsOverlayEnabled = false;
+        bool audioMuted = false;
+        bool reverseScrollDirection = false;
+        bool captureSysKeys = false;
+        bool isFullscreen = false;
+        bool microphoneEnabled = false;
+        bool gamepadMouseEnabled = false;
+        MenuAction menuPlacement = MenuAction::SetMenuPlacementButton;
+        bool supportsSunshineCursorShortcut = false;
+        bool inputCaptured = true;
+    };
+
     enum class MenuItemType {
         Action,     // dispatch action + close menu
         SubMenu,    // navigate to sub-level
@@ -121,6 +162,9 @@ public:
     // Fired when a bitrate adjustment settles (debounced while scrubbing,
     // immediate for preset taps). The value is in kbps.
     using BitrateChangeCallback = std::function<void(int)>;
+    using QualityPresetCallback = std::function<void(int)>;
+    using ResolutionCallback = std::function<void(int, int)>;
+    using FpsCallback = std::function<void(int)>;
 
     explicit OverlayMenuPanel(QWindow* parent = nullptr,
                               OverlayWindowMode windowMode = OverlayWindowMode::Detached);
@@ -136,6 +180,15 @@ public:
     }
     void setBitrateChangeCallback(BitrateChangeCallback cb) {
         m_BitrateChangeCallback = std::move(cb);
+    }
+    void setQualityPresetCallback(QualityPresetCallback cb) {
+        m_QualityPresetCallback = std::move(cb);
+    }
+    void setResolutionCallback(ResolutionCallback cb) {
+        m_ResolutionCallback = std::move(cb);
+    }
+    void setFpsCallback(FpsCallback cb) {
+        m_FpsCallback = std::move(cb);
     }
 
     // Human-readable bitrate label shared with toast/log formatting.
@@ -168,6 +221,7 @@ public:
     bool needsEventProcessing() const { return m_Visible || m_Closing; }
 
     // Update dynamic state before showing the menu
+    void updateStreamSettings(const StreamSettingsSnapshot& snapshot);
     void updateMicrophoneState(bool enabled);
     void updateBitrateState(int bitrateKbps);
     void updateMenuPositionState(MenuAction activePlacementAction);
@@ -289,9 +343,10 @@ private:
     int  m_HoveredIndex;
     bool m_Visible;
     bool m_AbsoluteMouse = true;
-    bool m_LocalCursor = true;
+    bool m_LocalCursor = false;
     bool m_SunshineCursorShortcut = false;
     bool m_MouseCaptured = true;
+    StreamSettingsSnapshot m_Snapshot;
     bool m_HasGamepads;
     GamepadUiStyle m_GamepadUiStyle;
     bool m_SwapFaceButtons;
@@ -310,6 +365,9 @@ private:
     RemoteUsbDeviceCallback m_RemoteUsbDeviceCallback;
     RemoteUsbReleaseCallback m_RemoteUsbReleaseCallback;
     BitrateChangeCallback m_BitrateChangeCallback;
+    QualityPresetCallback m_QualityPresetCallback;
+    ResolutionCallback m_ResolutionCallback;
+    FpsCallback m_FpsCallback;
 
     // Bitrate slider state. m_BitrateKbps is the on-screen value;
     // m_CommittedBitrateKbps is the last value sent to the callback.

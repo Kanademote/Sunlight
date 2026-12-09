@@ -74,28 +74,26 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
     case KeyComboToggleMouseMode: {
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "Detected mouse mode toggle combo");
-
-        // Uncapture input
-        setCaptureActive(false);
-
-        // Toggle mouse mode
-        m_MouseMode =
-            StreamingPreferences::toggleMouseInputMode(m_MouseMode, m_LastAbsoluteMouseMode);
-        const int cursorResult = synchronizeLocalCursorMode();
-
-        // Recapture input
-        setCaptureActive(true);
-        showMouseModeNotification(true, cursorResult);
+        setMouseMode(StreamingPreferences::cycleMouseMode(m_MouseMode));
         break;
     }
+
+    case KeyComboToggleSmartGameLock:
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Detected smart game lock toggle combo");
+        toggleSmartRelativeLock();
+        break;
 
     case KeyComboToggleCursorHide:
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "Detected show mouse combo");
 
-        if (isAbsoluteMouseMode()) {
+        if (m_MouseMode == StreamingPreferences::MM_ABSOLUTE_LOCAL ||
+            m_MouseMode == StreamingPreferences::MM_ABSOLUTE_VIDEO) {
             m_MouseMode = StreamingPreferences::toggleMouseCursorMode(m_MouseMode);
             m_LastAbsoluteMouseMode = m_MouseMode;
+            m_Prefs.setMouseMode(m_MouseMode);
+            m_Prefs.save();
             const int cursorResult = synchronizeLocalCursorMode();
             if (isCaptureActive()) {
                 applyCapturedCursorState();
@@ -103,12 +101,12 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
             showMouseModeNotification(false, cursorResult);
         } else {
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                        "Cursor can only be shown in remote desktop mouse mode");
+                        "Local cursor toggle requires client/absolute mouse mode");
             if (!Session::get()->m_ConnectionInterrupted &&
                 !Session::get()->m_SuppressConnectionErrorDialog) {
                 Session::get()->showStreamingToast(
                     QCoreApplication::translate(
-                        "MouseModeStatus", "Switch to absolute mouse mode to use a local cursor."),
+                        "MouseModeStatus", "Switch to Client mouse mode to display a local cursor."),
                     3500);
             }
         }
@@ -209,11 +207,10 @@ void SdlInputHandler::showMouseModeNotification(bool includeMouseMode, int curso
         return;
     }
 
-    const bool absolute = isAbsoluteMouseMode();
     const bool local = m_MouseMode == StreamingPreferences::MM_ABSOLUTE_LOCAL;
     QString message = MouseModeStatus::cursorMode(local);
     if (includeMouseMode) {
-        message = MouseModeStatus::mouseMode(absolute) + QStringLiteral(" · ") + message;
+        message = MouseModeStatus::mouseModeLabel(m_MouseMode, m_SmartRelativeLock) + QStringLiteral(" · ") + message;
     }
     const bool showOverlayHint = appendRelativeOverlayHint(message);
     int duration = showOverlayHint ? 5000 : 2000;

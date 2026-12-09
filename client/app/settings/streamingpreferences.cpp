@@ -30,6 +30,7 @@
 #define SER_VIDEOCFG "videocfg"
 #define SER_PYROWAVE "enablepyrowave"
 #define SER_HDR "hdr"
+#define SER_QUALITYPRESET "qualitypreset"
 #define SER_YUV444 "yuv444"
 #define SER_VIDEODEC "videodec"
 #define SER_WINDOWMODE "windowmode"
@@ -254,7 +255,7 @@ void StreamingPreferences::reload()
 
     int defaultVer = settings.value(SER_DEFAULTVER, 0).toInt();
 
-#ifdef Q_OS_DARWIN
+#if defined(Q_OS_DARWIN) || defined(Q_OS_WIN32)
     recommendedFullScreenMode = WindowMode::WM_FULLSCREEN_DESKTOP;
 #else
     // Wayland doesn't support modesetting, so use fullscreen desktop mode
@@ -272,6 +273,11 @@ void StreamingPreferences::reload()
     height = settings.value(SER_HEIGHT, 1080).toInt();
     fps = settings.value(SER_FPS, 60).toInt();
     enableYUV444 = settings.value(SER_YUV444, false).toBool();
+    int qpRaw = settings.value(SER_QUALITYPRESET, static_cast<int>(QualityPreset::QP_CUSTOM)).toInt();
+    if (qpRaw < QualityPreset::QP_SMOOTH || qpRaw > QualityPreset::QP_CUSTOM) {
+        qpRaw = QualityPreset::QP_CUSTOM;
+    }
+    qualityPreset = static_cast<QualityPreset>(qpRaw);
     bitrateKbps = settings.value(SER_BITRATE, getDefaultBitrate(width, height, fps, enableYUV444)).toInt();
     fecPercentage = settings.value("fecPercentage", -2).toInt();
     if (fecPercentage < -2 || fecPercentage > 100)
@@ -756,7 +762,7 @@ void StreamingPreferences::setMouseModeLaunchOverride(MouseMode mode)
 
 void StreamingPreferences::setMouseMode(MouseMode mode)
 {
-    if (mode < MM_RELATIVE || mode > MM_ABSOLUTE_LOCAL) {
+    if (mode < MM_RELATIVE || mode > MM_SMART) {
         return;
     }
     m_HasMouseModeLaunchOverride = false;
@@ -777,6 +783,91 @@ void StreamingPreferences::setGamepadUiNavigationEnabled(bool enabled)
 
     enableGamepadUiNavigation = enabled;
     emit enableGamepadUiNavigationChanged();
+}
+
+void StreamingPreferences::applyQualityPreset(QualityPreset preset,
+                                                int nativeWidth,
+                                                int nativeHeight,
+                                                int nativeFps)
+{
+    if (preset == QP_CUSTOM) {
+        if (qualityPreset != QP_CUSTOM) {
+            qualityPreset = QP_CUSTOM;
+            emit qualityPresetChanged();
+            save();
+        }
+        return;
+    }
+
+    const int safeNativeW = nativeWidth > 0 ? nativeWidth : 1920;
+    const int safeNativeH = nativeHeight > 0 ? nativeHeight : 1080;
+    const int safeFps = nativeFps > 0 ? nativeFps : 60;
+
+    switch (preset) {
+    case QP_SMOOTH:
+        width = 1280;
+        height = 720;
+        fps = 60;
+        bitrateKbps = 6000;
+        videoCodecConfig = VCC_AUTO;
+        enableYUV444 = false;
+        enableHdr = false;
+        break;
+    case QP_HD:
+        if (nativeWidth > 0 && nativeHeight > 0 && nativeWidth <= 1920 && nativeHeight <= 1080) {
+            width = nativeWidth;
+            height = nativeHeight;
+        } else {
+            width = 1920;
+            height = 1080;
+        }
+        fps = 60;
+        bitrateKbps = 12000;
+        videoCodecConfig = VCC_FORCE_HEVC;
+        enableYUV444 = false;
+        break;
+    case QP_ULTRA_HD:
+        if (nativeWidth > 0 && nativeHeight > 0 && nativeWidth <= 2560 && nativeHeight <= 1440) {
+            width = nativeWidth;
+            height = nativeHeight;
+        } else {
+            width = 2560;
+            height = 1440;
+        }
+        fps = qBound(60, safeFps, 120);
+        bitrateKbps = 25000;
+        videoCodecConfig = VCC_FORCE_HEVC;
+        enableYUV444 = false;
+        break;
+    case QP_ORIGINAL:
+        width = safeNativeW;
+        height = safeNativeH;
+        fps = qBound(60, safeFps, 144);
+        bitrateKbps = 45000;
+        videoCodecConfig = VCC_FORCE_HEVC;
+        enableYUV444 = false;
+        break;
+    case QP_SHARP_TEXT:
+        width = safeNativeW;
+        height = safeNativeH;
+        fps = 60;
+        bitrateKbps = 20000;
+        videoCodecConfig = VCC_FORCE_HEVC;
+        enableYUV444 = true;
+        break;
+    case QP_CUSTOM:
+    default:
+        break;
+    }
+
+    qualityPreset = preset;
+    emit displayModeChanged();
+    emit bitrateChanged();
+    emit videoCodecConfigChanged();
+    emit enableYUV444Changed();
+    emit enableHdrChanged();
+    emit qualityPresetChanged();
+    save();
 }
 
 void StreamingPreferences::save()
@@ -828,6 +919,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_HDRMINBRIGHTNESS, hdrMinBrightness);
     settings.setValue(SER_HDRMAXAVERAGEBRIGHTNESS, hdrMaxAverageBrightness);
     settings.setValue(SER_YUV444, enableYUV444);
+    settings.setValue(SER_QUALITYPRESET, static_cast<int>(qualityPreset));
     settings.setValue(SER_VIDEOCFG, static_cast<int>(videoCodecConfig));
     settings.setValue(SER_PYROWAVE, enablePyrowave);
     settings.setValue(SER_VIDEODEC, static_cast<int>(videoDecoderSelection));

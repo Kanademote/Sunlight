@@ -195,8 +195,7 @@ Item {
             Grid {
                 id: platformGrid
 
-                columns: catalog.splitLayout ? 1 : catalog.platformKeys.length
-                rows: catalog.splitLayout ? catalog.platformKeys.length : 1
+                columns: catalog.splitLayout ? 1 : Math.max(1, catalog.platformKeys.length)
                 rowSpacing: Theme.spaceXs
                 columnSpacing: Theme.spaceXs
 

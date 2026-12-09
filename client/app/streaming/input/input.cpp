@@ -99,7 +99,8 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
       m_GamepadDeadzone(qBound(0, prefs.gamepadDeadzone, 30)), m_MouseWasInVideoRegion(false),
       m_PendingMouseButtonsAllUpOnVideoRegionLeave(false), m_PointerRegionLockActive(false),
       m_PointerRegionLockToggledByUser(false), m_FakeMouseCaptureActive(false),
-      m_KeyboardCaptureActive(false), m_CaptureSystemKeysMode(prefs.captureSysKeysMode),
+      m_KeyboardCaptureActive(false), m_Prefs(prefs),
+      m_CaptureSystemKeysMode(prefs.captureSysKeysMode),
       m_MouseMode(prefs.mouseMode),
       m_LastAbsoluteMouseMode(prefs.mouseMode == StreamingPreferences::MM_ABSOLUTE_VIDEO
                                   ? StreamingPreferences::MM_ABSOLUTE_VIDEO
@@ -246,6 +247,11 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
     m_SpecialKeyCombos[KeyComboToggleKeyboardGrab].keyCode = SDLK_k;
     m_SpecialKeyCombos[KeyComboToggleKeyboardGrab].scanCode = SDL_SCANCODE_K;
     m_SpecialKeyCombos[KeyComboToggleKeyboardGrab].enabled = WMUtils::isRunningDesktopEnvironment();
+
+    m_SpecialKeyCombos[KeyComboToggleSmartGameLock].keyCombo = KeyComboToggleSmartGameLock;
+    m_SpecialKeyCombos[KeyComboToggleSmartGameLock].keyCode = SDLK_g;
+    m_SpecialKeyCombos[KeyComboToggleSmartGameLock].scanCode = SDL_SCANCODE_G;
+    m_SpecialKeyCombos[KeyComboToggleSmartGameLock].enabled = true;
 
     m_OldIgnoreDevices = SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES);
     m_OldIgnoreDevicesExcept = SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT);
@@ -516,6 +522,18 @@ void SdlInputHandler::updateRemoteCursorVisibility(bool visible)
         // 显示立即生效，同时把还没到期的隐藏作废
         cancelPendingRemoteCursorHide();
         m_RemoteCursorVisible = true;
+        if (m_MouseMode == StreamingPreferences::MM_SMART && m_SmartRelativeLock && !m_SmartManualLock) {
+            const bool wasCaptured = isCaptureActive();
+            if (wasCaptured) {
+                setCaptureActive(false);
+            }
+            m_SmartRelativeLock = false;
+            synchronizeLocalCursorMode();
+            if (wasCaptured) {
+                setCaptureActive(true);
+            }
+            showMouseModeNotification(true, LI_CURSOR_MODE_OK);
+        }
         return;
     }
 
@@ -530,6 +548,18 @@ void SdlInputHandler::updateRemoteCursorVisibility(bool visible)
     if (m_RemoteCursorHideTimer == 0) {
         // 定时器起不来就立即生效。宁可闪，也不能把主机要求藏起来的光标留在屏上。
         m_RemoteCursorVisible = false;
+        if (m_MouseMode == StreamingPreferences::MM_SMART && !m_SmartRelativeLock && !m_SmartManualLock) {
+            const bool wasCaptured = isCaptureActive();
+            if (wasCaptured) {
+                setCaptureActive(false);
+            }
+            m_SmartRelativeLock = true;
+            synchronizeLocalCursorMode();
+            if (wasCaptured) {
+                setCaptureActive(true);
+            }
+            showMouseModeNotification(true, LI_CURSOR_MODE_OK);
+        }
     }
 }
 
@@ -542,6 +572,20 @@ void SdlInputHandler::flushPendingRemoteCursorHide()
 
     m_RemoteCursorHideTimer = 0;
     m_RemoteCursorVisible = false;
+
+    if (m_MouseMode == StreamingPreferences::MM_SMART && !m_SmartRelativeLock && !m_SmartManualLock) {
+        const bool wasCaptured = isCaptureActive();
+        if (wasCaptured) {
+            setCaptureActive(false);
+        }
+        m_SmartRelativeLock = true;
+        synchronizeLocalCursorMode();
+        if (wasCaptured) {
+            setCaptureActive(true);
+        }
+        showMouseModeNotification(true, LI_CURSOR_MODE_OK);
+        return;
+    }
 
     if (isCaptureActive()) {
         applyCapturedCursorState();
@@ -637,6 +681,73 @@ bool SdlInputHandler::tryUseNativeRemoteCursor(const RemoteCursorUpdate& update)
     m_HasLastCursorShape = false;
     m_RemoteCursorScale = getRemoteCursorScale();
     return true;
+}
+
+void SdlInputHandler::updateStreamDimensions(int streamWidth, int streamHeight)
+{
+    m_StreamWidth = streamWidth;
+    m_StreamHeight = streamHeight;
+    updatePointerRegionLock();
+}
+
+void SdlInputHandler::setMouseMode(StreamingPreferences::MouseMode mode)
+{
+    const bool wasCaptured = isCaptureActive();
+    if (wasCaptured) {
+        setCaptureActive(false);
+    }
+
+    m_MouseMode = mode;
+    if (mode == StreamingPreferences::MM_ABSOLUTE_VIDEO || mode == StreamingPreferences::MM_ABSOLUTE_LOCAL) {
+        m_LastAbsoluteMouseMode = mode;
+    }
+    m_SmartRelativeLock = false;
+    m_SmartManualLock = false;
+    m_Prefs.setMouseMode(mode);
+    m_Prefs.save();
+
+    const int cursorResult = synchronizeLocalCursorMode();
+    if (wasCaptured) {
+        setCaptureActive(true);
+    }
+    showMouseModeNotification(true, cursorResult);
+}
+
+void SdlInputHandler::toggleSmartRelativeLock()
+{
+    const bool wasCaptured = isCaptureActive();
+    if (wasCaptured) {
+        setCaptureActive(false);
+    }
+
+    if (m_MouseMode != StreamingPreferences::MM_SMART) {
+        m_MouseMode = StreamingPreferences::MM_SMART;
+        m_Prefs.setMouseMode(StreamingPreferences::MM_SMART);
+        m_Prefs.save();
+        m_SmartRelativeLock = true;
+    } else {
+        m_SmartRelativeLock = !m_SmartRelativeLock;
+    }
+    m_SmartManualLock = m_SmartRelativeLock;
+
+    const int cursorResult = synchronizeLocalCursorMode();
+    if (wasCaptured) {
+        setCaptureActive(true);
+    }
+    showMouseModeNotification(true, cursorResult);
+}
+
+void SdlInputHandler::setReverseScrollDirection(bool reverse)
+{
+    m_ReverseScrollDirection = reverse;
+}
+
+void SdlInputHandler::setCaptureSystemKeysMode(StreamingPreferences::CaptureSysKeysMode mode)
+{
+    m_CaptureSystemKeysMode = !WMUtils::isRunningDesktopEnvironment()
+                                  ? StreamingPreferences::CSK_ALWAYS
+                                  : mode;
+    updateKeyboardGrabState();
 }
 
 int SdlInputHandler::synchronizeLocalCursorMode()
@@ -829,7 +940,10 @@ void SdlInputHandler::notifyFocusLost()
     // This lets user to interact with our window's title bar and with the buttons in it.
     // Doing this while the window is full-screen breaks the transition out of FS
     // (desktop and exclusive), so we must check for that before releasing mouse capture.
-    if (!isStreamWindowFullscreen(m_Window) && !isAbsoluteMouseMode()) {
+    const bool wasRelative = !isAbsoluteMouseMode();
+    m_SmartRelativeLock = false;
+    m_SmartManualLock = false;
+    if (!isStreamWindowFullscreen(m_Window) && wasRelative) {
         setCaptureActive(false);
     }
 

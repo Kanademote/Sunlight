@@ -111,7 +111,7 @@ OverlayMenuPanel::OverlayMenuPanel(QWindow* parent, OverlayWindowMode windowMode
     // Match the application's square industrial panels.
     m_ItemHeight   = 38;
     m_Padding      = 4;
-    m_MenuWidth    = 320;
+    m_MenuWidth    = 348;
     m_ShadowMargin = 8;
     m_TitleHeight  = 32;
     m_IconAreaWidth = 28;
@@ -165,7 +165,35 @@ OverlayMenuPanel::OverlayMenuPanel(QWindow* parent, OverlayWindowMode windowMode
         // compositor-wide cursor position. Re-entry cancels this timer in
         // event(), so an outstanding timeout means the pointer stayed out.
         if (OverlayWindowPolicy::usesParentCoordinates(m_WindowMode)) {
+            if (item.action == MenuAction::SetQualityPreset) {
+        const int preset = payload.toInt();
+        closeMenu();
+        if (m_QualityPresetCallback) {
+            m_QualityPresetCallback(preset);
+        }
+        return;
+    }
+    if (item.action == MenuAction::SetResolution) {
+        const QStringList parts = payload.split(QLatin1Char('x'));
+        if (parts.size() == 2) {
+            const int w = parts[0].toInt();
+            const int h = parts[1].toInt();
             closeMenu();
+            if (m_ResolutionCallback && w > 0 && h > 0) {
+                m_ResolutionCallback(w, h);
+            }
+        }
+        return;
+    }
+    if (item.action == MenuAction::SetFps) {
+        const int fps = payload.toInt();
+        closeMenu();
+        if (m_FpsCallback && fps > 0) {
+            m_FpsCallback(fps);
+        }
+        return;
+    }
+    closeMenu();
             return;
         }
 
@@ -173,7 +201,35 @@ OverlayMenuPanel::OverlayMenuPanel(QWindow* parent, OverlayWindowMode windowMode
                 m_ShadowMargin, m_ShadowMargin,
                 -m_ShadowMargin, -m_ShadowMargin);
         if (!contentGeometry.contains(QCursor::pos())) {
+            if (item.action == MenuAction::SetQualityPreset) {
+        const int preset = payload.toInt();
+        closeMenu();
+        if (m_QualityPresetCallback) {
+            m_QualityPresetCallback(preset);
+        }
+        return;
+    }
+    if (item.action == MenuAction::SetResolution) {
+        const QStringList parts = payload.split(QLatin1Char('x'));
+        if (parts.size() == 2) {
+            const int w = parts[0].toInt();
+            const int h = parts[1].toInt();
             closeMenu();
+            if (m_ResolutionCallback && w > 0 && h > 0) {
+                m_ResolutionCallback(w, h);
+            }
+        }
+        return;
+    }
+    if (item.action == MenuAction::SetFps) {
+        const int fps = payload.toInt();
+        closeMenu();
+        if (m_FpsCallback && fps > 0) {
+            m_FpsCallback(fps);
+        }
+        return;
+    }
+    closeMenu();
         }
         else {
             schedulePointerOutsideCheck();
@@ -218,26 +274,49 @@ void OverlayMenuPanel::buildMenuLevels()
 {
     m_MenuLevels.clear();
 
+    const QString checkMark = QString::fromUtf8("\342\234\223");
+    auto qualityPresetLabel = [](int preset) -> QString {
+        switch (preset) {
+        case 0: return tr("Smooth");
+        case 1: return tr("HD");
+        case 2: return tr("Ultra HD");
+        case 3: return tr("Original");
+        case 4: return tr("Sharp 4:4:4");
+        default: return tr("Custom");
+        }
+    };
+    auto shortMouseLabel = [&](int mode, bool locked) -> QString {
+        switch (mode) {
+        case 3: return locked ? tr("Smart (Game)") : tr("Smart");
+        case 0: return tr("Host (Game)");
+        case 2: return tr("Client");
+        default: return tr("Host (Abs)");
+        }
+    };
+
     // === Level 0: Top-level categories ===
     MenuLevel top;
     top.title = tr("Overlay Menu");
-    top.items.push_back({tr("Quick Actions"), QString(),  MenuItemType::SubMenu,
-                         MenuAction::MenuActionMax, 1, true, false, false});
-    top.items.push_back({tr("Menu Position"), QString(), MenuItemType::SubMenu,
-                         MenuAction::MenuActionMax, 3, true, false, false});
-    top.items.push_back({tr("Bitrate"),       QString(),  MenuItemType::SubMenu,
-                         MenuAction::MenuActionMax, 2, true, false, false});
-    const bool separatorAfterHostFiles =
+    top.items.push_back({tr("Quality Preset"), qualityPresetLabel(m_Snapshot.qualityPreset),
+                         MenuItemType::SubMenu, MenuAction::MenuActionMax, 6, true, false, false});
+    top.items.push_back({tr("Resolution"), QStringLiteral("%1x%2").arg(m_Snapshot.width).arg(m_Snapshot.height),
+                         MenuItemType::SubMenu, MenuAction::MenuActionMax, 7, true, false, false});
+    top.items.push_back({tr("Frame Rate"), QStringLiteral("%1 FPS").arg(m_Snapshot.fps),
+                         MenuItemType::SubMenu, MenuAction::MenuActionMax, 8, true, false, false});
+    top.items.push_back({tr("Bitrate"), formatBitrateKbps(m_BitrateKbps),
+                         MenuItemType::SubMenu, MenuAction::MenuActionMax, 2, true, false, false});
+    top.items.push_back({tr("Mouse"), shortMouseLabel(m_Snapshot.mouseMode, m_Snapshot.smartRelativeLocked),
+                         MenuItemType::SubMenu, MenuAction::MenuActionMax, 4, true, false, false});
+    top.items.push_back({tr("Stream Settings"), QString(),
+                         MenuItemType::SubMenu, MenuAction::MenuActionMax, 9, true, false, false});
+    top.items.push_back({tr("Quick Actions"), QString(),
+                         MenuItemType::SubMenu, MenuAction::MenuActionMax, 1, true, false,
 #ifdef MOONLIGHT_ENABLE_FUNCTION_TESTS
-            false;
+                         false
 #else
-            !m_RemoteUsbAvailable;
+                         !m_RemoteUsbAvailable
 #endif
-    top.items.push_back({tr("Host Files"),    m_FileMappingDetail, MenuItemType::Action,
-                         MenuAction::ShowHostFiles, 0, true,
-                         m_FileMappingState == FileMappingState::Available ||
-                         m_FileMappingState == FileMappingState::Open,
-                         separatorAfterHostFiles});
+                        });
     if (m_RemoteUsbAvailable) {
         top.items.push_back(
             { tr("USB Devices"),
@@ -255,30 +334,24 @@ void OverlayMenuPanel::buildMenuLevels()
                          MenuItemType::Action,
                          MenuAction::OpenStylusReplayPanel, 0, true, false, true});
 #endif
-    top.items.push_back({ tr("Mouse"), QString(), MenuItemType::SubMenu, MenuAction::MenuActionMax,
-                          4, true, false, false });
-    top.items.push_back({tr("Toggle Fullscreen"), QString(), MenuItemType::Action,
-                         MenuAction::ToggleFullScreen, 0, true, false, false});
     top.items.push_back({tr("Microphone"),    QString(),  MenuItemType::Toggle,
-                         MenuAction::ToggleMicrophone, 0, true, false, !m_HasGamepads}); // separator if no gamepad item follows
+                         MenuAction::ToggleMicrophone, 0, true, m_Snapshot.microphoneEnabled, !m_HasGamepads});
     // Only show Gamepad Mouse toggle when a gamepad is actually connected
     if (m_HasGamepads) {
         top.items.push_back({tr("Gamepad Mouse"), QString(),  MenuItemType::Toggle,
-                             MenuAction::ToggleGamepadMouse, 0, true, false, true}); // separator
+                             MenuAction::ToggleGamepadMouse, 0, true, m_Snapshot.gamepadMouseEnabled, true});
     }
     top.items.push_back({ tr("Disconnect"), m_HasGamepads ? m_QuitComboGlyphs : QString(),
                           MenuItemType::Action, MenuAction::Quit, 0, true, false, false });
-    m_MenuLevels.push_back(top);
+    m_MenuLevels.push_back(std::move(top));
 
-    // === Level 1: Quick Actions (keyboard shortcuts) ===
+    // === Level 1: Quick Actions (keyboard shortcuts & tools) ===
     MenuLevel shortcuts;
     shortcuts.title = tr("Quick Actions");
-    shortcuts.items.push_back({tr("Quit Moonlight"),      "Ctrl+Alt+Shift+E", MenuItemType::Action,
-                               MenuAction::QuitAndExit,           0, true, false, true});
+    shortcuts.items.push_back({tr("Reconnect Stream"), QString(), MenuItemType::Action,
+                               MenuAction::ReconnectStream, 0, true, false, true});
     QString statsDetail = QStringLiteral("Ctrl+Alt+Shift+S");
     if (m_HasGamepads) {
-        // 手柄组合键与键盘快捷键并列展示,按键名按实体手柄风格显示;
-        // swapFaceButtons 时同样补偿到实际要按的物理键
         const int statsFace = m_SwapFaceButtons ? 3 : 2;
         statsDetail += QString::fromUtf8(" \xc2\xb7 ") + gamepadSelectButtonName(m_GamepadUiStyle) +
                        QStringLiteral("+") + gamepadLeftShoulderName(m_GamepadUiStyle) +
@@ -286,14 +359,24 @@ void OverlayMenuPanel::buildMenuLevels()
                        QStringLiteral("+") + gamepadFaceButtonGlyph(m_GamepadUiStyle, statsFace);
     }
     shortcuts.items.push_back({ tr("Performance Stats"), statsDetail, MenuItemType::Action,
-                                MenuAction::ToggleStatsOverlay, 0, true, false, true });
-    shortcuts.items.push_back({ tr("Minimize"), "Ctrl+Alt+Shift+D", MenuItemType::Action,
-                                MenuAction::ToggleMinimize, 0, true, false, true });
+                                MenuAction::ToggleStatsOverlay, 0, true, m_Snapshot.statsOverlayEnabled, false });
+    shortcuts.items.push_back({ tr("Toggle Fullscreen"), QStringLiteral("Ctrl+Alt+Shift+X"), MenuItemType::Action,
+                                MenuAction::ToggleFullScreen, 0, true, m_Snapshot.isFullscreen, false });
+    shortcuts.items.push_back({ tr("Host Files"), m_FileMappingDetail, MenuItemType::Action,
+                                MenuAction::ShowHostFiles, 0, true,
+                                m_FileMappingState == FileMappingState::Available ||
+                                m_FileMappingState == FileMappingState::Open, true });
+    shortcuts.items.push_back({tr("Menu Position"), QString(), MenuItemType::SubMenu,
+                               MenuAction::MenuActionMax, 3, true, false, false});
     shortcuts.items.push_back({tr("Paste Clipboard"),     "Ctrl+Alt+Shift+V", MenuItemType::Action,
                                MenuAction::PasteText,             0, true, false, false});
     shortcuts.items.push_back({tr("Pointer Region Lock"), "Ctrl+Alt+Shift+L", MenuItemType::Action,
                                MenuAction::TogglePointerRegionLock, 0, true, false, false});
-    m_MenuLevels.push_back(shortcuts);
+    shortcuts.items.push_back({ tr("Minimize"), "Ctrl+Alt+Shift+D", MenuItemType::Action,
+                                MenuAction::ToggleMinimize, 0, true, false, true });
+    shortcuts.items.push_back({tr("Quit Sunlight"),      "Ctrl+Alt+Shift+E", MenuItemType::Action,
+                               MenuAction::QuitAndExit,           0, true, false, false});
+    m_MenuLevels.push_back(std::move(shortcuts));
 
     // === Level 2: Bitrate (piecewise-linear scrubber row + presets) ===
     MenuLevel bitrate;
@@ -301,51 +384,60 @@ void OverlayMenuPanel::buildMenuLevels()
     bitrate.items.push_back({QString(), QString(), MenuItemType::Slider,
                              MenuAction::MenuActionMax, 0, true, false, true});
     static const int kBitratePresets[] = {
-        1000, 2000, 5000, 10000, 20000, 30000, 50000, 100000
+        2000, 4000, 6000, 10000, 15000, 20000, 30000, 50000, 80000, 100000
     };
     for (int kbps : kBitratePresets) {
         bitrate.items.push_back({formatBitrateKbps(kbps), QString(), MenuItemType::Action,
                                  MenuAction::SetBitrate, 0, true, false, false,
                                  QString::number(kbps)});
     }
-    m_MenuLevels.push_back(bitrate);
+    m_MenuLevels.push_back(std::move(bitrate));
 
     // === Level 3: Overlay menu placement ===
     MenuLevel placement;
     placement.title = tr("Menu Position");
-    placement.items.push_back({tr("Top edge"), QString(), MenuItemType::Action,
-                               MenuAction::SetMenuPlacementTop, 0, true, false, false});
-    placement.items.push_back({tr("Right edge"), QString(), MenuItemType::Action,
-                               MenuAction::SetMenuPlacementRight, 0, true, false, false});
-    placement.items.push_back({tr("Left edge"), QString(), MenuItemType::Action,
-                               MenuAction::SetMenuPlacementLeft, 0, true, false, false});
-    placement.items.push_back({tr("Floating button"), QString(), MenuItemType::Action,
-                               MenuAction::SetMenuPlacementButton, 0, true, false, false});
-    placement.items.push_back({tr("Disabled"), QString(), MenuItemType::Action,
-                               MenuAction::SetMenuPlacementDisabled, 0, true, false, false});
-    m_MenuLevels.push_back(placement);
+    auto addPlacement = [&](const QString& label, MenuAction act) {
+        placement.items.push_back({label, m_Snapshot.menuPlacement == act ? checkMark : QString(),
+                                   MenuItemType::Action, act, 0, true, false, false});
+    };
+    addPlacement(tr("Top edge"), MenuAction::SetMenuPlacementTop);
+    addPlacement(tr("Right edge"), MenuAction::SetMenuPlacementRight);
+    addPlacement(tr("Left edge"), MenuAction::SetMenuPlacementLeft);
+    addPlacement(tr("Floating button"), MenuAction::SetMenuPlacementButton);
+    addPlacement(tr("Disabled"), MenuAction::SetMenuPlacementDisabled);
+    m_MenuLevels.push_back(std::move(placement));
 
-    // === Level 4: Mouse actions. Shortcut details are rendered as a second line. ===
+    // === Level 4: Mouse modes (UU-Remote style Smart / Host / Client) ===
     MenuLevel mouse;
     mouse.title = tr("Mouse");
-    mouse.items.push_back({ MouseModeStatus::mouseMode(m_AbsoluteMouse), "Ctrl+Alt+Shift+M",
-                            MenuItemType::Action, MenuAction::ToggleMouseMode, 0, true, false,
-                            false });
-    mouse.items.push_back({ MouseModeStatus::cursorMode(m_LocalCursor), "Ctrl+Alt+Shift+C",
-                            MenuItemType::Action, MenuAction::ToggleCursorHide, 0, true, false,
-                            false });
-    mouse.items.push_back({ tr("Toggle Sunshine cursor"), "Ctrl+Alt+Shift+N", MenuItemType::Action,
-                            MenuAction::ToggleHostCursor, 0, m_SunshineCursorShortcut, false,
-                            false });
-    mouse.items.push_back({ m_MouseCaptured ? tr("Ungrab Mouse") : tr("Capture Mouse"),
-                            "Ctrl+Alt+Shift+Z", MenuItemType::Action, MenuAction::UngrabInput, 0,
-                            true, false, false });
+    mouse.items.push_back({tr("Smart mouse (Recommended)"),
+                           m_Snapshot.mouseMode == 3 ? checkMark : QString(),
+                           MenuItemType::Action, MenuAction::SetMouseModeSmart, 0, true, false, false});
+    mouse.items.push_back({tr("Host mouse (Game / Relative)"),
+                           m_Snapshot.mouseMode == 0 ? checkMark : QString(),
+                           MenuItemType::Action, MenuAction::SetMouseModeHost, 0, true, false, false});
+    mouse.items.push_back({tr("Client mouse (Local cursor)"),
+                           m_Snapshot.mouseMode == 2 ? checkMark : QString(),
+                           MenuItemType::Action, MenuAction::SetMouseModeClient, 0, true, false, true});
+    mouse.items.push_back({tr("Game view lock (Smart)"),
+                           QString(),
+                           MenuItemType::Toggle, MenuAction::ToggleSmartGameLock, 0, true,
+                           m_Snapshot.smartRelativeLocked, false});
+    mouse.items.push_back({tr("Reverse scroll direction"),
+                           QString(),
+                           MenuItemType::Toggle, MenuAction::ToggleReverseScroll, 0, true,
+                           m_Snapshot.reverseScrollDirection, true});
+    mouse.items.push_back({tr("Toggle Sunshine cursor"), "Ctrl+Alt+Shift+N", MenuItemType::Action,
+                           MenuAction::ToggleHostCursor, 0, m_SunshineCursorShortcut, false, false});
+    mouse.items.push_back({m_MouseCaptured ? tr("Ungrab Mouse") : tr("Capture Mouse"),
+                           "Ctrl+Alt+Shift+Z", MenuItemType::Action, MenuAction::UngrabInput, 0,
+                           true, false, false});
     m_MenuLevels.push_back(std::move(mouse));
 
-    // === Level 5: Remote USB devices ===
+    // === Level 5: Remote USB devices (always fixed at slot 5 so levels 6..9 keep stable indices) ===
+    MenuLevel usb;
+    usb.title = tr("USB Devices");
     if (m_RemoteUsbAvailable) {
-        MenuLevel usb;
-        usb.title = tr("USB Devices");
         if (m_RemoteUsbDevices.empty()) {
             const QString emptyDetail =
                 m_RemoteUsbState == RemoteUsbState::Discovering
@@ -402,8 +494,86 @@ void OverlayMenuPanel::buildMenuLevels()
                                      device.id});
             }
         }
-        m_MenuLevels.push_back(std::move(usb));
     }
+    m_MenuLevels.push_back(std::move(usb));
+
+    // === Level 6: Quality Preset (UU-Remote style) ===
+    MenuLevel presetLevel;
+    presetLevel.title = tr("Quality Preset");
+    auto addPreset = [&](int id, const QString& label) {
+        presetLevel.items.push_back({label, m_Snapshot.qualityPreset == id ? checkMark : QString(),
+                                     MenuItemType::Action, MenuAction::SetQualityPreset, 0,
+                                     true, false, false, QString::number(id)});
+    };
+    addPreset(0, tr("Smooth (720p60 · 6M)"));
+    addPreset(1, tr("HD (1080p60 · 12M)"));
+    addPreset(2, tr("Ultra HD (2K · 25M)"));
+    addPreset(3, tr("Original (Native · 45M)"));
+    addPreset(4, tr("Sharp Text (4:4:4 · 20M)"));
+    m_MenuLevels.push_back(std::move(presetLevel));
+
+    // === Level 7: Resolution ===
+    MenuLevel resLevel;
+    resLevel.title = tr("Resolution");
+    struct ResOption { int w; int h; QString label; };
+    std::vector<ResOption> resOptions;
+    if (m_Snapshot.nativeWidth > 0 && m_Snapshot.nativeHeight > 0) {
+        resOptions.push_back({m_Snapshot.nativeWidth, m_Snapshot.nativeHeight,
+                              tr("Match Display (%1x%2)")
+                                  .arg(m_Snapshot.nativeWidth)
+                                  .arg(m_Snapshot.nativeHeight)});
+    }
+    static const struct { int w; int h; } kStdRes[] = {
+        {1280, 720}, {1366, 768}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3840, 2160}
+    };
+    for (const auto& r : kStdRes) {
+        if (r.w == m_Snapshot.nativeWidth && r.h == m_Snapshot.nativeHeight) {
+            continue;
+        }
+        resOptions.push_back({r.w, r.h, QStringLiteral("%1x%2").arg(r.w).arg(r.h)});
+    }
+    for (const auto& opt : resOptions) {
+        const bool active = (opt.w == m_Snapshot.width && opt.h == m_Snapshot.height);
+        resLevel.items.push_back({opt.label, active ? checkMark : QString(),
+                                  MenuItemType::Action, MenuAction::SetResolution, 0,
+                                  true, false, false,
+                                  QStringLiteral("%1x%2").arg(opt.w).arg(opt.h)});
+    }
+    m_MenuLevels.push_back(std::move(resLevel));
+
+    // === Level 8: Frame Rate ===
+    MenuLevel fpsLevel;
+    fpsLevel.title = tr("Frame Rate");
+    static const int kStdFps[] = {30, 60, 90, 120, 144};
+    for (int f : kStdFps) {
+        fpsLevel.items.push_back({QStringLiteral("%1 FPS").arg(f),
+                                  m_Snapshot.fps == f ? checkMark : QString(),
+                                  MenuItemType::Action, MenuAction::SetFps, 0,
+                                  true, false, false, QString::number(f)});
+    }
+    m_MenuLevels.push_back(std::move(fpsLevel));
+
+    // === Level 9: Stream Settings ===
+    MenuLevel streamSettings;
+    streamSettings.title = tr("Stream Settings");
+    streamSettings.items.push_back({tr("YUV 4:4:4 Sharp Text"), QString(), MenuItemType::Toggle,
+                                    MenuAction::ToggleYUV444, 0, true, m_Snapshot.enableYUV444, false});
+    streamSettings.items.push_back({tr("AI Video Enhancement"), QString(), MenuItemType::Toggle,
+                                    MenuAction::ToggleVideoEnhancement, 0, m_Snapshot.videoEnhancementCapable,
+                                    m_Snapshot.enableVideoEnhancement, false});
+    streamSettings.items.push_back({tr("V-Sync"), QString(), MenuItemType::Toggle,
+                                    MenuAction::ToggleVsync, 0, true, m_Snapshot.enableVsync, true});
+    streamSettings.items.push_back({tr("Performance Stats"), QString(), MenuItemType::Toggle,
+                                    MenuAction::ToggleStatsOverlay, 0, true, m_Snapshot.statsOverlayEnabled, false});
+    streamSettings.items.push_back({tr("Mute Stream Audio"), QString(), MenuItemType::Toggle,
+                                    MenuAction::ToggleAudioMute, 0, true, m_Snapshot.audioMuted, false});
+    streamSettings.items.push_back({tr("Capture System Keys"), QString(), MenuItemType::Toggle,
+                                    MenuAction::ToggleCaptureSysKeys, 0, true, m_Snapshot.captureSysKeys, true});
+    streamSettings.items.push_back({tr("Toggle Fullscreen"), QString(), MenuItemType::Toggle,
+                                    MenuAction::ToggleFullScreen, 0, true, m_Snapshot.isFullscreen, false});
+    streamSettings.items.push_back({tr("Menu Position"), QString(), MenuItemType::SubMenu,
+                                    MenuAction::MenuActionMax, 3, true, false, false});
+    m_MenuLevels.push_back(std::move(streamSettings));
 
     if (m_CurrentLevel >= static_cast<int>(m_MenuLevels.size())) {
         m_CurrentLevel = 0;
@@ -414,17 +584,40 @@ void OverlayMenuPanel::buildMenuLevels()
     refreshBitrateDetails();
 }
 
+void OverlayMenuPanel::updateStreamSettings(const StreamSettingsSnapshot& snapshot)
+{
+    m_Snapshot = snapshot;
+    m_AbsoluteMouse = (snapshot.mouseMode != 0);
+    m_LocalCursor = (snapshot.mouseMode == 2);
+    m_SunshineCursorShortcut = snapshot.supportsSunshineCursorShortcut;
+    m_MouseCaptured = snapshot.inputCaptured;
+    if (!m_BitrateCommitTimer.isActive()) {
+        m_BitrateKbps = qBound(kBitrateMinKbps, snapshot.bitrateKbps, kBitrateMaxKbps);
+        m_CommittedBitrateKbps = m_BitrateKbps;
+    }
+    buildMenuLevels();
+    if (m_Visible) {
+        repositionWindow();
+        forceRepaint();
+    }
+}
+
 void OverlayMenuPanel::updateMouseState(bool absolute, bool localCursor, bool sunshineHost,
                                         bool captured)
 {
+    const int mappedMode = !absolute ? 0 : (localCursor ? 2 : 1);
     if (m_AbsoluteMouse == absolute && m_LocalCursor == localCursor &&
-        m_SunshineCursorShortcut == sunshineHost && m_MouseCaptured == captured) {
+        m_SunshineCursorShortcut == sunshineHost && m_MouseCaptured == captured &&
+        m_Snapshot.mouseMode == mappedMode) {
         return;
     }
     m_AbsoluteMouse = absolute;
     m_LocalCursor = localCursor;
     m_SunshineCursorShortcut = sunshineHost;
     m_MouseCaptured = captured;
+    m_Snapshot.mouseMode = mappedMode;
+    m_Snapshot.supportsSunshineCursorShortcut = sunshineHost;
+    m_Snapshot.inputCaptured = captured;
     buildMenuLevels();
     if (m_Visible) {
         repositionWindow();
@@ -438,6 +631,7 @@ void OverlayMenuPanel::updateMouseState(bool absolute, bool localCursor, bool su
 
 void OverlayMenuPanel::updateMicrophoneState(bool enabled)
 {
+    m_Snapshot.microphoneEnabled = enabled;
     if (m_MenuLevels.empty()) return;
     for (auto& item : m_MenuLevels[0].items) {
         if (item.action == MenuAction::ToggleMicrophone) {
@@ -450,6 +644,7 @@ void OverlayMenuPanel::updateMicrophoneState(bool enabled)
 
 void OverlayMenuPanel::updateGamepadMouseState(bool enabled)
 {
+    m_Snapshot.gamepadMouseEnabled = enabled;
     if (m_MenuLevels.empty()) return;
     for (auto& item : m_MenuLevels[0].items) {
         if (item.action == MenuAction::ToggleGamepadMouse) {
@@ -645,6 +840,7 @@ void OverlayMenuPanel::gamepadAdjustSlider(int direction)
 
 void OverlayMenuPanel::updateMenuPositionState(MenuAction activePlacementAction)
 {
+    m_Snapshot.menuPlacement = activePlacementAction;
     if (m_MenuLevels.size() <= 3) {
         return;
     }
@@ -658,10 +854,20 @@ void OverlayMenuPanel::updateMenuPositionState(MenuAction activePlacementAction)
         }
     }
 
-    for (auto& item : m_MenuLevels[0].items) {
-        if (item.type == MenuItemType::SubMenu && item.targetLevel == 3) {
-            item.detail = activeLabel;
-            break;
+    if (m_MenuLevels.size() > 1) {
+        for (auto& item : m_MenuLevels[1].items) {
+            if (item.type == MenuItemType::SubMenu && item.targetLevel == 3) {
+                item.detail = activeLabel;
+                break;
+            }
+        }
+    }
+    if (m_MenuLevels.size() > 9) {
+        for (auto& item : m_MenuLevels[9].items) {
+            if (item.type == MenuItemType::SubMenu && item.targetLevel == 3) {
+                item.detail = activeLabel;
+                break;
+            }
         }
     }
     forceRepaint();
@@ -672,8 +878,8 @@ void OverlayMenuPanel::updateFileMappingState(FileMappingState state, const QStr
     m_FileMappingState = state;
     m_FileMappingDetail = detail;
 
-    if (m_MenuLevels.empty()) return;
-    for (auto& item : m_MenuLevels[0].items) {
+    if (m_MenuLevels.size() <= 1) return;
+    for (auto& item : m_MenuLevels[1].items) {
         if (item.action == MenuAction::ShowHostFiles) {
             item.detail = detail;
             item.toggleState = state == FileMappingState::Available ||
@@ -727,6 +933,34 @@ void OverlayMenuPanel::dispatchActionItem(const MenuItem& item)
         beginInteraction();
         if (m_RemoteUsbReleaseCallback) {
             m_RemoteUsbReleaseCallback();
+        }
+        return;
+    }
+    if (item.action == MenuAction::SetQualityPreset) {
+        const int preset = payload.toInt();
+        closeMenu();
+        if (m_QualityPresetCallback) {
+            m_QualityPresetCallback(preset);
+        }
+        return;
+    }
+    if (item.action == MenuAction::SetResolution) {
+        const QStringList parts = payload.split(QLatin1Char('x'));
+        if (parts.size() == 2) {
+            const int w = parts[0].toInt();
+            const int h = parts[1].toInt();
+            closeMenu();
+            if (m_ResolutionCallback && w > 0 && h > 0) {
+                m_ResolutionCallback(w, h);
+            }
+        }
+        return;
+    }
+    if (item.action == MenuAction::SetFps) {
+        const int fps = payload.toInt();
+        closeMenu();
+        if (m_FpsCallback && fps > 0) {
+            m_FpsCallback(fps);
         }
         return;
     }
@@ -984,7 +1218,35 @@ void OverlayMenuPanel::beginInteraction()
 void OverlayMenuPanel::dismissOnOutsideClick(const QPoint& parentPosition)
 {
     if (m_Visible && !geometry().contains(parentPosition)) {
+        if (item.action == MenuAction::SetQualityPreset) {
+        const int preset = payload.toInt();
         closeMenu();
+        if (m_QualityPresetCallback) {
+            m_QualityPresetCallback(preset);
+        }
+        return;
+    }
+    if (item.action == MenuAction::SetResolution) {
+        const QStringList parts = payload.split(QLatin1Char('x'));
+        if (parts.size() == 2) {
+            const int w = parts[0].toInt();
+            const int h = parts[1].toInt();
+            closeMenu();
+            if (m_ResolutionCallback && w > 0 && h > 0) {
+                m_ResolutionCallback(w, h);
+            }
+        }
+        return;
+    }
+    if (item.action == MenuAction::SetFps) {
+        const int fps = payload.toInt();
+        closeMenu();
+        if (m_FpsCallback && fps > 0) {
+            m_FpsCallback(fps);
+        }
+        return;
+    }
+    closeMenu();
     }
 }
 
@@ -995,7 +1257,35 @@ void OverlayMenuPanel::dismissOnOutsidePointerMove(const QPoint& parentPosition)
     }
 
     if (!geometry().contains(parentPosition)) {
+        if (item.action == MenuAction::SetQualityPreset) {
+        const int preset = payload.toInt();
         closeMenu();
+        if (m_QualityPresetCallback) {
+            m_QualityPresetCallback(preset);
+        }
+        return;
+    }
+    if (item.action == MenuAction::SetResolution) {
+        const QStringList parts = payload.split(QLatin1Char('x'));
+        if (parts.size() == 2) {
+            const int w = parts[0].toInt();
+            const int h = parts[1].toInt();
+            closeMenu();
+            if (m_ResolutionCallback && w > 0 && h > 0) {
+                m_ResolutionCallback(w, h);
+            }
+        }
+        return;
+    }
+    if (item.action == MenuAction::SetFps) {
+        const int fps = payload.toInt();
+        closeMenu();
+        if (m_FpsCallback && fps > 0) {
+            m_FpsCallback(fps);
+        }
+        return;
+    }
+    closeMenu();
     }
 }
 
@@ -1174,6 +1464,12 @@ void OverlayMenuPanel::paintOverlay(QPainter& p)
                 return QStringLiteral("cat-input");
             case 5:
                 return QStringLiteral("cat-peripherals");
+            case 6:
+            case 7:
+            case 8:
+                return QStringLiteral("cat-display");
+            case 9:
+                return QStringLiteral("tb-settings");
             }
         }
         switch (item.action) {
@@ -1437,7 +1733,35 @@ void OverlayMenuPanel::mousePressEvent(QMouseEvent* event)
     int idx = itemAtPos(pos);
 
     if (idx == -3) {
+        if (item.action == MenuAction::SetQualityPreset) {
+        const int preset = payload.toInt();
         closeMenu();
+        if (m_QualityPresetCallback) {
+            m_QualityPresetCallback(preset);
+        }
+        return;
+    }
+    if (item.action == MenuAction::SetResolution) {
+        const QStringList parts = payload.split(QLatin1Char('x'));
+        if (parts.size() == 2) {
+            const int w = parts[0].toInt();
+            const int h = parts[1].toInt();
+            closeMenu();
+            if (m_ResolutionCallback && w > 0 && h > 0) {
+                m_ResolutionCallback(w, h);
+            }
+        }
+        return;
+    }
+    if (item.action == MenuAction::SetFps) {
+        const int fps = payload.toInt();
+        closeMenu();
+        if (m_FpsCallback && fps > 0) {
+            m_FpsCallback(fps);
+        }
+        return;
+    }
+    closeMenu();
         return;
     }
 
@@ -1673,7 +1997,35 @@ void OverlayMenuPanel::gamepadBack()
     if (m_CurrentLevel > 0) {
         navigateToLevel(0);
     } else {
+        if (item.action == MenuAction::SetQualityPreset) {
+        const int preset = payload.toInt();
         closeMenu();
+        if (m_QualityPresetCallback) {
+            m_QualityPresetCallback(preset);
+        }
+        return;
+    }
+    if (item.action == MenuAction::SetResolution) {
+        const QStringList parts = payload.split(QLatin1Char('x'));
+        if (parts.size() == 2) {
+            const int w = parts[0].toInt();
+            const int h = parts[1].toInt();
+            closeMenu();
+            if (m_ResolutionCallback && w > 0 && h > 0) {
+                m_ResolutionCallback(w, h);
+            }
+        }
+        return;
+    }
+    if (item.action == MenuAction::SetFps) {
+        const int fps = payload.toInt();
+        closeMenu();
+        if (m_FpsCallback && fps > 0) {
+            m_FpsCallback(fps);
+        }
+        return;
+    }
+    closeMenu();
     }
 }
 

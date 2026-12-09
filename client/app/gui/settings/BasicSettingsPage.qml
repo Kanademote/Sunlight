@@ -67,6 +67,34 @@ Column {
         title: qsTr("Video")
         subtitle: qsTr("Setting values too high for your PC or network connection may cause lag, stuttering, or errors.")
 
+        ChoiceRow {
+            title: qsTr("Quality Preset")
+            searchKeywords: "Quality Preset Smooth HD Ultra Original Sharp Text 4:4:4"
+            description: qsTr("Choose a balanced remote streaming profile (UU-Remote style). Matching your local display resolution eliminates blurry downscaling.")
+            selectedValue: StreamingPreferences.qualityPreset
+            onValueActivated: function(value) {
+                SystemProperties.refreshDisplays()
+                var nativeRect = SystemProperties.getNativeResolution(0)
+                var nativeFps = SystemProperties.getRefreshRate(0)
+                StreamingPreferences.applyQualityPreset(
+                    value,
+                    nativeRect.width,
+                    nativeRect.height,
+                    nativeFps > 0 ? nativeFps : 60)
+                resolutionComboBox.syncFromPreferences()
+                fpsComboBox.syncFromPreferences()
+            }
+
+            model: ListModel {
+                ListElement { text: qsTr("Smooth (720p60 · 6 Mbps)"); val: StreamingPreferences.QP_SMOOTH }
+                ListElement { text: qsTr("HD (1080p60 · 12 Mbps)"); val: StreamingPreferences.QP_HD }
+                ListElement { text: qsTr("Ultra HD (2K · 25 Mbps)"); val: StreamingPreferences.QP_ULTRA_HD }
+                ListElement { text: qsTr("Original (Native · 45 Mbps)"); val: StreamingPreferences.QP_ORIGINAL }
+                ListElement { text: qsTr("Sharp Text (4:4:4 · 20 Mbps)"); val: StreamingPreferences.QP_SHARP_TEXT }
+                ListElement { text: qsTr("Custom"); val: StreamingPreferences.QP_CUSTOM }
+            }
+        }
+
         SettingsRow {
             title: qsTr("Resolution and FPS")
             searchKeywords: "Resolution and FPS"
@@ -226,6 +254,7 @@ Column {
                         if (StreamingPreferences.width !== selectedWidth || StreamingPreferences.height !== selectedHeight) {
                             StreamingPreferences.width = selectedWidth
                             StreamingPreferences.height = selectedHeight
+                            StreamingPreferences.qualityPreset = StreamingPreferences.QP_CUSTOM
 
                             if (StreamingPreferences.autoAdjustBitrate) {
                                 StreamingPreferences.bitrateKbps = StreamingPreferences.getDefaultBitrate(StreamingPreferences.width,
@@ -236,6 +265,33 @@ Column {
                         }
 
                         lastIndexValue = currentIndex
+                    }
+
+                    function syncFromPreferences() {
+                        var savedW = StreamingPreferences.width
+                        var savedH = StreamingPreferences.height
+                        var customIdx = -1
+                        for (var i = 0; i < resolutionListModel.count; i++) {
+                            var entry = resolutionListModel.get(i)
+                            if (entry.is_custom) {
+                                customIdx = i
+                                continue
+                            }
+                            if (parseInt(entry.video_width) === savedW && parseInt(entry.video_height) === savedH) {
+                                currentIndex = i
+                                lastIndexValue = i
+                                recalculateWidth()
+                                return
+                            }
+                        }
+                        if (customIdx >= 0) {
+                            resolutionListModel.setProperty(customIdx, "video_width", "" + savedW)
+                            resolutionListModel.setProperty(customIdx, "video_height", "" + savedH)
+                            resolutionListModel.setProperty(customIdx, "text", qsTr("Custom") + " (" + savedW + "x" + savedH + ")")
+                            currentIndex = customIdx
+                            lastIndexValue = customIdx
+                            recalculateWidth()
+                        }
                     }
 
                     // ::onActivated must be used, as it only listens for when the index is changed by a human
@@ -398,6 +454,7 @@ Column {
                         var selectedFps = parseInt(model.get(fpsComboBox.currentIndex).video_fps)
                         if (StreamingPreferences.fps !== selectedFps) {
                             StreamingPreferences.fps = selectedFps
+                            StreamingPreferences.qualityPreset = StreamingPreferences.QP_CUSTOM
 
                             if (StreamingPreferences.autoAdjustBitrate) {
                                 StreamingPreferences.bitrateKbps = StreamingPreferences.getDefaultBitrate(StreamingPreferences.width,
@@ -408,6 +465,31 @@ Column {
                         }
 
                         lastIndexValue = currentIndex
+                    }
+
+                    function syncFromPreferences() {
+                        var savedFps = StreamingPreferences.fps
+                        var customIdx = -1
+                        for (var i = 0; i < fpsListModel.count; i++) {
+                            var entry = fpsListModel.get(i)
+                            if (entry.is_custom) {
+                                customIdx = i
+                                continue
+                            }
+                            if (parseInt(entry.video_fps) === savedFps) {
+                                currentIndex = i
+                                lastIndexValue = i
+                                recalculateWidth()
+                                return
+                            }
+                        }
+                        if (customIdx >= 0) {
+                            fpsListModel.setProperty(customIdx, "video_fps", "" + savedFps)
+                            fpsListModel.setProperty(customIdx, "text", qsTr("Custom (%1 FPS)").arg(savedFps))
+                            currentIndex = customIdx
+                            lastIndexValue = customIdx
+                            recalculateWidth()
+                        }
                     }
 
                     NavigableDialog {
@@ -611,6 +693,33 @@ Column {
                         }
                     }
                 }
+
+                HardButton {
+                    text: qsTr("Match Display")
+                    implicitWidth: 112
+                    onClicked: {
+                        SystemProperties.refreshDisplays()
+                        var rect = SystemProperties.getNativeResolution(0)
+                        var rate = SystemProperties.getRefreshRate(0)
+                        if (rect.width > 0 && rect.height > 0) {
+                            StreamingPreferences.width = rect.width
+                            StreamingPreferences.height = rect.height
+                        }
+                        if (rate > 0) {
+                            StreamingPreferences.fps = rate
+                        }
+                        StreamingPreferences.qualityPreset = StreamingPreferences.QP_CUSTOM
+                        if (StreamingPreferences.autoAdjustBitrate) {
+                            StreamingPreferences.bitrateKbps = StreamingPreferences.getDefaultBitrate(
+                                StreamingPreferences.width,
+                                StreamingPreferences.height,
+                                StreamingPreferences.fps,
+                                StreamingPreferences.enableYUV444)
+                        }
+                        resolutionComboBox.syncFromPreferences()
+                        fpsComboBox.syncFromPreferences()
+                    }
+                }
             }
         }
 
@@ -618,7 +727,10 @@ Column {
             title: qsTranslate("LegacySettingsPage", "Video codec")
             searchKeywords: "Video codec"
             selectedValue: StreamingPreferences.videoCodecConfig
-            onValueActivated: function(value) { StreamingPreferences.videoCodecConfig = value }
+            onValueActivated: function(value) {
+                StreamingPreferences.videoCodecConfig = value
+                StreamingPreferences.qualityPreset = StreamingPreferences.QP_CUSTOM
+            }
 
             model: ListModel {
                 ListElement { text: qsTranslate("LegacySettingsPage", "Automatic (Recommended)"); val: StreamingPreferences.VCC_AUTO }
@@ -683,6 +795,7 @@ Column {
                     onValueModified: {
                         StreamingPreferences.autoAdjustBitrate = false
                         StreamingPreferences.bitrateKbps = value
+                        StreamingPreferences.qualityPreset = StreamingPreferences.QP_CUSTOM
                     }
                 }
                 Label {
@@ -711,6 +824,7 @@ Column {
                 onMoved: {
                     StreamingPreferences.autoAdjustBitrate = false
                     StreamingPreferences.bitrateKbps = sliderValueToBitrate(value)
+                    StreamingPreferences.qualityPreset = StreamingPreferences.QP_CUSTOM
                 }
             }
             HardButton {

@@ -253,6 +253,10 @@ private:
     void dispatchQtMenuAction(OverlayMenuPanel::MenuAction action);
     void requestRuntimeBitrateChange(int bitrateKbps);
     void startRuntimeBitrateWorker();
+    void requestStreamReconfigure(const QString& reason);
+    void reconfigureStream();
+    void rebuildSupportedVideoFormatsFromPrefs();
+    OverlayMenuPanel::StreamSettingsSnapshot buildOverlaySettingsSnapshot() const;
     void showStreamingToast(const QString& message, int durationMs = 2000);
     bool supportsSunshineCursorShortcut() const;
     void processQtOverlayEvents();
@@ -399,6 +403,7 @@ private:
     SDL_mutex* m_DecoderLock;
     bool m_AudioDisabled;
     bool m_AudioMuted;
+    bool m_UserAudioMuted = false;
     Uint32 m_FullScreenFlag;
     QQuickWindow* m_QtWindow;
     QWindow* m_WaylandStreamWindow;
@@ -455,6 +460,9 @@ private:
     // applies the newest value so HTTP never blocks the stream loop.
     std::atomic_int m_PendingRuntimeBitrateKbps { 0 };
     std::atomic_bool m_RuntimeBitrateInFlight { false };
+    std::atomic<bool> m_PendingStreamReconfigure { false };
+    QMutex m_ReconfigureMutex;
+    QString m_PendingReconfigureReason;
     OverlayMenuPanel* m_MenuPanel; // Qt-based overlay menu window
     OverlayMenuButton* m_MenuButton = nullptr; // Qt-based floating menu button
     OverlayToast* m_Toast;           // Qt-based toast notification

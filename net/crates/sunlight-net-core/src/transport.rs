@@ -6,7 +6,7 @@ use protobuf::Message;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sunlight_net_proto::peer_handshake::{peer_handshake_message, PeerHandshakeMessage, PublicKey, SignedId};
 use sunlight_net_proto::rendezvous::IdPk;
 use sunlight_net_proto::{
@@ -20,10 +20,38 @@ use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Mutex};
 use tokio_util::codec::{Framed, FramedRead, FramedWrite};
 
-const RELAY_VIDEO_QUEUE_CAP: usize = 1024;
+const RELAY_VIDEO_QUEUE_CAP: usize = 256;
+const VIDEO_PACKET_MAX_AGE: Duration = Duration::from_millis(120);
 const MAX_VIDEO_BATCH: usize = 16;
 const UDP_DATA_QUEUE_CAP: usize = 4096;
 const TCP_CHANNEL_CAP: usize = 256;
+
+/// Enqueue a video packet into the bounded anti-bufferbloat queue, purging expired packets
+/// and shedding the oldest half on saturation so interactive frames catch up cleanly.
+fn enqueue_video_packet(
+    video_queue: &mut VecDeque<(Instant, Bytes)>,
+    payload: Bytes,
+    stats: &SharedStats,
+) {
+    let now = Instant::now();
+    while let Some((ts, _)) = video_queue.front() {
+        if now.saturating_duration_since(*ts) > VIDEO_PACKET_MAX_AGE {
+            video_queue.pop_front();
+            stats.dropped_video_packets.fetch_add(1, Ordering::Relaxed);
+        } else {
+            break;
+        }
+    }
+    if video_queue.len() >= RELAY_VIDEO_QUEUE_CAP {
+        let drop_count = (video_queue.len() / 2).max(1);
+        for _ in 0..drop_count {
+            if video_queue.pop_front().is_some() {
+                stats.dropped_video_packets.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+    video_queue.push_back((now, payload));
+}
 
 #[inline]
 fn now_unix_us() -> u64 {
@@ -439,7 +467,7 @@ fn spawn_stream_loop(
 
     // Full-duplex Writer task: priority/control/audio strictly preempt video bursts
     tokio::spawn(async move {
-        let mut video_queue: VecDeque<Bytes> = VecDeque::with_capacity(RELAY_VIDEO_QUEUE_CAP);
+        let mut video_queue: VecDeque<(Instant, Bytes)> = VecDeque::with_capacity(RELAY_VIDEO_QUEUE_CAP);
         let mut keepalive_tick = tokio::time::interval(Duration::from_secs(5));
 
         loop {
@@ -501,11 +529,7 @@ fn spawn_stream_loop(
 
             while let Ok(payload) = video_rx.try_recv() {
                 stats.udp_video_packets.fetch_add(1, Ordering::Relaxed);
-                if video_queue.len() >= RELAY_VIDEO_QUEUE_CAP {
-                    video_queue.pop_front();
-                    stats.dropped_video_packets.fetch_add(1, Ordering::Relaxed);
-                }
-                video_queue.push_back(payload);
+                enqueue_video_packet(&mut video_queue, payload, &stats);
             }
 
             let mut fed_video = 0usize;
@@ -513,9 +537,13 @@ fn spawn_stream_loop(
                 if !prio_rx.is_empty() || !ctrl_rx.is_empty() {
                     break;
                 }
-                let Some(vid) = video_queue.pop_front() else {
+                let Some((enqueued_at, vid)) = video_queue.pop_front() else {
                     break;
                 };
+                if Instant::now().saturating_duration_since(enqueued_at) > VIDEO_PACKET_MAX_AGE {
+                    stats.dropped_video_packets.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
                 let frame = TunnelFrame::UdpDatagram {
                     channel: UdpChannel::Video,
                     payload: vid,
@@ -598,11 +626,7 @@ fn spawn_stream_loop(
                     match res {
                         Some(payload) => {
                             stats.udp_video_packets.fetch_add(1, Ordering::Relaxed);
-                            if video_queue.len() >= RELAY_VIDEO_QUEUE_CAP {
-                                video_queue.pop_front();
-                                stats.dropped_video_packets.fetch_add(1, Ordering::Relaxed);
-                            }
-                            video_queue.push_back(payload);
+                            enqueue_video_packet(&mut video_queue, payload, &stats);
                         }
                         None => break,
                     }
@@ -768,5 +792,32 @@ async fn dispatch_tcp_frame(
             tcp_streams.lock().await.remove(&stream_id);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn video_queue_drops_oldest_half_and_stale_packets() {
+        let stats = SharedStats::new(TransportMode::Relay);
+        let mut queue: VecDeque<(Instant, Bytes)> = VecDeque::with_capacity(RELAY_VIDEO_QUEUE_CAP);
+
+        for i in 0..300u32 {
+            enqueue_video_packet(&mut queue, Bytes::from(i.to_le_bytes().to_vec()), &stats);
+        }
+
+        assert!(queue.len() < RELAY_VIDEO_QUEUE_CAP);
+        assert!(stats.dropped_video_packets.load(Ordering::Relaxed) >= 128);
+        let newest = u32::from_le_bytes(queue.back().unwrap().1.as_ref().try_into().unwrap());
+        assert_eq!(newest, 299);
+
+        let before_drops = stats.dropped_video_packets.load(Ordering::Relaxed);
+        let expired = Instant::now() - Duration::from_millis(250);
+        queue.push_front((expired, Bytes::from_static(b"old")));
+        enqueue_video_packet(&mut queue, Bytes::from_static(b"fresh"), &stats);
+        assert!(stats.dropped_video_packets.load(Ordering::Relaxed) > before_drops);
+        assert_eq!(queue.back().unwrap().1.as_ref(), b"fresh");
     }
 }

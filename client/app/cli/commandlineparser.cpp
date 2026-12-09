@@ -313,6 +313,7 @@ StreamCommandLineParser::StreamCommandLineParser()
         { "relative", StreamingPreferences::MM_RELATIVE },
         { "absolute-video", StreamingPreferences::MM_ABSOLUTE_VIDEO },
         { "absolute-local", StreamingPreferences::MM_ABSOLUTE_LOCAL },
+        { "smart", StreamingPreferences::MM_SMART },
     };
     m_WindowModeMap = {
         {"fullscreen", StreamingPreferences::WM_FULLSCREEN},
